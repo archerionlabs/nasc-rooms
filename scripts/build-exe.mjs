@@ -1,12 +1,14 @@
 // After npm ci, run node scripts/build-exe.mjs --node <native Node 26 binary> --out <output file>.
 // The target Node supplies both zipFiles and --build-sea. No bundler or extra package is needed.
-// On Windows --build-sea drops Node's signature from the output. Leave the source binary signed.
+// On Windows the build removes what --build-sea leaves of Node's signature (scripts/unsign.mjs), so the
+// release can sign the result. Leave the source binary signed.
 // On macOS the build signs the result ad hoc and checks it before moving it into place.
 import { execFileSync } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
+import { withoutSignature } from './unsign.mjs';
 
 const { values } = parseArgs({ options: { node: { type: 'string' }, out: { type: 'string' } } });
 if (!values.node || !values.out) throw new Error('Use --node <Node 26 binary> --out <output file>.');
@@ -51,6 +53,7 @@ if (node !== realpathSync(process.execPath)) {
       execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', output], { stdio: 'inherit' });
       execFileSync('/usr/bin/codesign', ['--verify', '--strict', output], { stdio: 'inherit' });
     }
+    if (process.platform === 'win32') writeFileSync(output, withoutSignature(readFileSync(output)));
     renameSync(output, out);
     console.log(`${basename(out)}: ${statSync(out).size} bytes`);
   } finally {
