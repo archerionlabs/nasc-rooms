@@ -35,14 +35,18 @@ const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 // Stand-ins for Claude Code, Codex, OpenCode, Copilot and Devin. Each writes down the first prompt it was
 // given (and Claude Code's settings and room connection, OpenCode's arguments and environment, or
 // Copilot's arguments, hooks, extensions and room connection) under the name it joined as, then runs
-// until NAME.stop appears, or quits at once with STANDIN_EXIT. None runs a closing hook, like a tool
+// until NAME.stop appears or two minutes pass, or quits at once with STANDIN_EXIT. None runs a closing hook, like a tool
 // that was killed, and Copilot's runs no extension. With STANDIN_DIR set, it first notes there where it
 // ran, what that folder held and its arguments, for a folder that is deleted when the chat closes.
 const bin = mkdtempSync(join(tmpdir(), 'nasc-rooms-bin-'));
 writeFileSync(
   join(bin, 'standin.mjs'),
-  `import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
+  `import { copyFileSync as copyNow, existsSync, readdirSync, readFileSync, renameSync, writeFileSync as writeNow, writeSync } from 'node:fs';
 import { join } from 'node:path';
+// Each file appears whole, by a rename: a test reads it the moment it exists, and Windows refuses to
+// open one that is still being written.
+const copyFileSync = (from, to) => { copyNow(from, to + '.part'); renameSync(to + '.part', to); };
+const writeFileSync = (to, text) => { writeNow(to + '.part', text); renameSync(to + '.part', to); };
 const args = process.argv.slice(2);
 if (args[0] === '--version') {
   writeSync(1, process.env.STANDIN_VERSION ?? ''); // what nasc-rooms check reads
@@ -72,7 +76,9 @@ if (existsSync('.devin')) {
   writeFileSync(name + '.devin.json', JSON.stringify({ args, mode: process.env.DEVIN_PERMISSION_MODE ?? null })); // last, so a test that sees it finds the rest
 }
 if (process.env.STANDIN_EXIT) process.exit(1);
-const tick = setInterval(() => existsSync(name + '.stop') && clearInterval(tick), 50);
+// Two minutes at most, so a test that fails before it writes NAME.stop does not hold the whole run open.
+const end = Date.now() + 120_000;
+const tick = setInterval(() => (existsSync(name + '.stop') || Date.now() > end) && clearInterval(tick), 50);
 `,
 );
 for (const tool of ['claude', 'codex', 'opencode', 'copilot', 'devin']) {
@@ -307,6 +313,7 @@ test('on a Node older than 22 the installed command says so in one line and stop
 
 test('a join says when its room server runs a newer NASC Rooms, and nothing for the same, an older one or none', async () => {
   assert.equal(VERSION, json(fileURLToPath(new URL('../package.json', import.meta.url))).version); // the release's number
+  for (const flag of ['--version', '-v']) assert.equal(run(mkdtempSync(join(tmpdir(), 'nasc-rooms-v-')), flag).stdout, VERSION + '\n');
   // The room server adds its own to the join reply, and a join of the same version says nothing.
   await withServer(async ({ base, code, start }) => {
     const reply = await (await fetch(`${base}/api/rooms/${code}/join`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Pat', postRooms: true }) })).json();

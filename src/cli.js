@@ -17,6 +17,7 @@ import { askLine, stopTool, run, openUrl, guide, LINK_MAX, showJoin, desktopSess
 import { setupTool, firstPrompt } from './tools.js';
 import { leave, leaveRoom, readRecent, savedRoom, knownRooms, joinServer, rememberJoin, wireChat, watchRoom } from './room-client.js';
 import { preflight } from './preflight.js';
+import { VERSION } from './version.js';
 
 const [cmd, ...rest] = process.argv.slice(2);
 // Anything after a bare -- goes to the AI tool that join starts, untouched.
@@ -267,6 +268,7 @@ nasc-rooms invite [--email]                       show an invitation to the room
                                                   send to someone. --email: open your email app with it written
 nasc-rooms check                                  say which AI tools on this computer NASC Rooms can open, each one's
                                                   version, and what it does in a room. Starts no chat
+nasc-rooms --version                              say which NASC Rooms this is
 nasc-rooms start asks first when a room from this computer is still open: add a tool to it, or start a new one. --new skips that.
 --tool takes several with commas, for example --tool claude,codex: the first opens here, each other in a new terminal.
 Anything after -- goes to the AI tool, for example: nasc-rooms join CODE -- --continue`;
@@ -287,6 +289,7 @@ else if (cmd === 'join') {
 } else if (cmd === 'undo') await undo(HOME, flag('dir'), own.includes('--all'), readRecent, leave);
 else if (cmd === 'check') check();
 else if (cmd === 'invite') await invite();
+else if (cmd === '--version' || cmd === '-v') console.log(VERSION);
 else if (!cmd && process.stdin.isTTY && process.stdout.isTTY && runningIn === undefined) await guide({ check, invite, usage: USAGE });
 else {
   console.log(USAGE);
