@@ -1,0 +1,174 @@
+name: release
+
+# A pushed tag v* builds NASC Rooms as one program per system, with Node inside, and publishes the six
+# programs and SHA256SUMS.txt as a GitHub Release. public/install.ps1 and public/install.sh download from the
+# latest release. A pull request that changes what goes into the programs, or this file, runs the builds and
+# their smoke runs only, so a tag finds no surprise: the sign and release jobs run for a tag and nothing else.
+# Every action outside this repository is pinned to a commit, with its version beside it.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'scripts/**'
+      - 'src/**'
+      - 'hook/**'
+      - 'public/**'
+      - package.json
+      - package-lock.json
+      - .github/workflows/release.yml
+
+# Each job asks for what it needs: contents: write only to publish, id-token: write only to sign.
+permissions: {}
+
+env:
+  # The Node built into each program, downloaded from nodejs.org and checked against its SHASUMS256.txt.
+  NODE_VERSION: 26.15.0
+
+jobs:
+  build:
+    name: build ${{ matrix.os }}-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Native runners, from GitHub's list of hosted runners for public repositories.
+        include:
+          - { runner: windows-latest, os: windows, arch: x64, node: win-x64, ext: .exe }
+          - { runner: macos-latest, os: macos, arch: arm64, node: darwin-arm64 }
+          - { runner: macos-15-intel, os: macos, arch: x64, node: darwin-x64 }
+          - { runner: ubuntu-latest, os: linux, arch: x64, node: linux-x64 }
+          - { runner: ubuntu-24.04-arm, os: linux, arch: arm64, node: linux-arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      FILE: nasc-rooms-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Download Node ${{ env.NODE_VERSION }} for ${{ matrix.node }} and check it
+        shell: bash
+        run: |
+          set -eu
+          base="https://nodejs.org/dist/v$NODE_VERSION"
+          case "${{ matrix.node }}" in
+            win-*) file="${{ matrix.node }}/node.exe" ;;
+            *) file="node-v$NODE_VERSION-${{ matrix.node }}.tar.gz" ;;
+          esac
+          mkdir -p node
+          cd node
+          curl -fsSL --proto '=https' --proto-redir '=https' -o SHASUMS256.txt "$base/SHASUMS256.txt"
+          curl -fsSL --proto '=https' --proto-redir '=https' --create-dirs -o "$file" "$base/$file"
+          awk -v f="$file" '$2 == f' SHASUMS256.txt > want.txt
+          test "$(wc -l < want.txt)" -eq 1
+          if command -v sha256sum > /dev/null; then sha256sum -c want.txt; else shasum -a 256 -c want.txt; fi
+          case "$file" in
+            *.tar.gz) tar -xzf "$file"; printf 'NODE26=%s\n' "$GITHUB_WORKSPACE/node/${file%.tar.gz}/bin/node" >> "$GITHUB_ENV" ;;
+            *) printf 'NODE26=%s\n' "$GITHUB_WORKSPACE/node/$file" >> "$GITHUB_ENV" ;;
+          esac
+      - name: Build ${{ env.FILE }}
+        shell: bash
+        run: |
+          mkdir -p dist
+          node scripts/build-exe.mjs --node "$NODE26" --out "dist/$FILE"
+      - name: Run it with no Node on PATH
+        shell: bash
+        run: node scripts/smoke-exe.mjs "dist/$FILE"
+      # The Windows programs go to the sign job; the others are ready for the release as they are.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.os == 'windows' && 'unsigned' || 'program' }}-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/${{ env.FILE }}
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    # Never for a pull request: a pull request's ref is refs/pull/N/merge, a fork's included.
+    if: startsWith(github.ref, 'refs/tags/v')
+    # Azure's signing action does not run on Windows on Arm, so both Windows programs are signed here.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      id-token: write
+    env:
+      SIGN: ${{ secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_SUBSCRIPTION_ID != '' && secrets.AZ_SIGNING_ENDPOINT != '' && secrets.AZ_SIGNING_ACCOUNT != '' && secrets.AZ_CERT_PROFILE != '' }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: unsigned-windows-*
+          merge-multiple: true
+          path: dist
+      - if: env.SIGN == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ secrets.AZ_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZ_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZ_CERT_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Check the signatures
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          foreach ($file in @('nasc-rooms-windows-x64.exe')) {
+            $signature = Get-AuthenticodeSignature "dist\$file"
+            "${file}: $($signature.Status), signed by $($signature.SignerCertificate.Subject), timestamped by $($signature.TimeStamperCertificate.Subject)"
+            if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) { throw "$file is not signed and timestamped: $($signature.StatusMessage)" }
+          }
+          "The Windows programs are signed: $((Get-AuthenticodeSignature dist\nasc-rooms-windows-x64.exe).SignerCertificate.Subject)" >> $env:GITHUB_STEP_SUMMARY
+      - name: Say the Windows programs are unsigned
+        if: env.SIGN != 'true'
+        shell: bash
+        run: |
+          echo "::warning::The Windows programs are unsigned: the release environment does not have all six signing secrets."
+          echo "**The Windows programs in this release are unsigned.** The release environment does not have all six signing secrets (AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZ_SIGNING_ENDPOINT, AZ_SIGNING_ACCOUNT, AZ_CERT_PROFILE)." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-windows
+          path: dist/*.exe
+          if-no-files-found: error
+
+  release:
+    needs: [build, sign]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-*
+          merge-multiple: true
+          path: dist
+      - name: Write SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          sha256sum nasc-rooms-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 5
+      # gh uploads the files to a draft and publishes it once all are there, so the latest release never lacks one.
+      # A tag with a dash, such as v0.3.0-rc.1, is a prerelease, which the installers' latest/download never serves.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "NASC Rooms $GITHUB_REF_NAME" --generate-notes $pre

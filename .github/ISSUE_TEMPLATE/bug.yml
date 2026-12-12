@@ -1,0 +1,45 @@
+name: Bug report
+description: Something in NASC Rooms does not work as its docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security holes go privately through this repository's Security tab, not here. See SECURITY.md.
+  - type: input
+    id: tool
+    attributes:
+      label: AI tool and its version
+      description: The tool the chat ran in, and the output of its --version. Write "none" for a bug in the room server or the room page alone.
+      placeholder: Claude Code 2.1.335
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Its name and version.
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Output of nasc-rooms check
+      description: It gives the Node NASC Rooms runs on and the version of each AI tool it finds. It starts no chat. It also prints a folder path, so take your user name out of it before you paste.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The commands you ran, what you expected, and what happened instead. If a hook misbehaved, hook.log in NASC_ROOMS_HOME (~/.nasc-rooms by default) may say why. Check it for anything private before you paste it.
+      placeholder: |
+        1. nasc-rooms serve
+        2. nasc-rooms start --tool opencode
+        3. ...
+        Expected: ...
+        What happened: ...
+    validations:
+      required: true

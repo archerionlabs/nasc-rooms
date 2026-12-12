@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="t d">
+<title id="t">NASC Rooms: multiplayer for your AI tools</title>
+<desc id="d">Four small terminal-window characters sit on a couch, each holding a game controller. Their name tags read Claude Code, Codex, OpenCode and Copilot CLI. Every controller is wired to one console labelled room. Claude Code presses a button and says "ship it?". A pulse runs down its cable into the console and back up to all three others. Codex, Copilot CLI and OpenCode, who was dozing and wakes up, each repeat "ship it?" word for word.</desc>
+<style>
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  .a { transform-box: fill-box; transform-origin: center; animation-duration: 6s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+  .press { animation-name: press; }
+  .blink { animation-name: blink; }
+  .say { animation-name: say; }
+  .down { animation-name: down; animation-timing-function: linear; }
+  .up { animation-name: up; animation-timing-function: linear; }
+  .led { animation-name: led; }
+  .open { animation-name: open; }
+  .shut { animation-name: shut; }
+  .z { animation-name: z; }
+  .echo { animation-name: echo; }
+  .pulse { opacity: 0; }
+  .shut, .z { opacity: 0; }
+  @keyframes press { 0%, 14%, 100% { transform: none; } 3%, 9% { transform: translateY(2.5px) scale(.9); } 6%, 12% { transform: none; } }
+  @keyframes blink { 0%, 46%, 50%, 100% { transform: none; } 48% { transform: scaleY(.1); } }
+  @keyframes say { 0% { opacity: 0; transform: translateY(6px); } 4%, 24% { opacity: 1; transform: none; } 30%, 100% { opacity: 0; transform: translateY(-4px); } }
+  @keyframes down { 0%, 12% { opacity: 0; stroke-dashoffset: 8; } 13% { opacity: 1; stroke-dashoffset: 8; } 30% { opacity: 1; stroke-dashoffset: -100; } 31%, 100% { opacity: 0; stroke-dashoffset: -100; } }
+  @keyframes up { 0%, 32% { opacity: 0; stroke-dashoffset: -100; } 33% { opacity: 1; stroke-dashoffset: -100; } 50% { opacity: 1; stroke-dashoffset: 8; } 51%, 100% { opacity: 0; stroke-dashoffset: 8; } }
+  @keyframes led { 0%, 29%, 37%, 100% { fill: #3a414d; } 31%, 34% { fill: #7fe0b5; } }
+  @keyframes open { 0%, 50%, 90%, 100% { opacity: 0; } 52%, 88% { opacity: 1; } }
+  @keyframes shut { 0%, 50%, 90%, 100% { opacity: 1; } 52%, 88% { opacity: 0; } }
+  @keyframes z { 0% { opacity: .8; transform: none; } 40% { opacity: .8; transform: translate(6px, -8px); } 50%, 90% { opacity: 0; transform: translate(8px, -10px); } 100% { opacity: .8; transform: none; } }
+  @keyframes echo { 0%, 52% { opacity: 0; transform: translateY(6px); } 56%, 84% { opacity: 1; transform: none; } 90%, 100% { opacity: 0; transform: translateY(-4px); } }
+  @media (prefers-reduced-motion: reduce) {
+    .a { animation: none !important; }
+    .shut, .z, .pulse { opacity: 0; }
+  }
+</style>
+<defs>
+  <g id="pad">
+    <rect x="-44" y="-13" width="88" height="26" rx="13" fill="#2e3440"/>
+    <circle cx="-31" cy="9" r="12" fill="#2e3440"/>
+    <circle cx="31" cy="9" r="12" fill="#2e3440"/>
+    <rect x="-33" y="-2" width="14" height="4" rx="1.5" fill="#596273"/>
+    <rect x="-28" y="-7" width="4" height="14" rx="1.5" fill="#596273"/>
+    <circle cx="22" cy="2" r="3.5" fill="#596273"/>
+    <circle cx="31" cy="-4" r="3.5" fill="#596273"/>
+  </g>
+  <g id="body">
+    <rect x="-59" y="-46" width="118" height="92" rx="10" fill="#1b2029"/>
+    <rect x="-55" y="-26" width="110" height="68" rx="6" fill="#141820"/>
+    <circle cx="-46" cy="-36" r="3" fill="#141820"/>
+    <circle cx="-36" cy="-36" r="3" fill="#141820"/>
+    <circle cx="-26" cy="-36" r="3" fill="#141820"/>
+  </g>
+</defs>
+
+<rect width="960" height="400" rx="20" fill="#15181e"/>
+<rect y="300" width="960" height="100" rx="20" fill="#1a1e25"/>
+<rect y="300" width="960" height="40" fill="#1a1e25"/>
+
+<!-- the couch -->
+<rect x="96" y="132" width="768" height="118" rx="28" fill="#3d3446"/>
+<rect x="72" y="228" width="816" height="58" rx="18" fill="#4a3f54"/>
+<rect x="44" y="182" width="62" height="108" rx="22" fill="#433a4c"/>
+<rect x="854" y="182" width="62" height="108" rx="22" fill="#433a4c"/>
+<rect x="110" y="284" width="14" height="16" rx="3" fill="#2b2431"/>
+<rect x="836" y="284" width="14" height="16" rx="3" fill="#2b2431"/>
+
+<!-- cables into the console, then a pulse down one and back up the other three -->
+<g fill="none" stroke="#3a414d" stroke-width="3" stroke-linecap="round">
+  <path d="M225 254 C225 312 430 300 452 340"/>
+  <path d="M395 254 C395 300 462 306 470 340"/>
+  <path d="M565 254 C565 300 498 306 490 340"/>
+  <path d="M735 254 C735 312 530 300 508 340"/>
+</g>
+<g fill="none" stroke="#7fe0b5" stroke-width="5" stroke-linecap="round" stroke-dasharray="8 120">
+  <path class="pulse a down" pathLength="100" d="M225 254 C225 312 430 300 452 340"/>
+  <path class="pulse a up" pathLength="100" d="M395 254 C395 300 462 306 470 340"/>
+  <path class="pulse a up" pathLength="100" d="M565 254 C565 300 498 306 490 340"/>
+  <path class="pulse a up" pathLength="100" d="M735 254 C735 312 530 300 508 340"/>
+</g>
+
+<!-- the console, which is the room -->
+<rect x="404" y="338" width="152" height="40" rx="9" fill="#2a303b" stroke="#3d4553" stroke-width="2"/>
+<rect x="418" y="366" width="62" height="3" rx="1.5" fill="#1b2029"/>
+<text x="418" y="359" class="mono" font-size="14" fill="#a7b0bf">room</text>
+<circle class="a led" cx="538" cy="357" r="4.5" fill="#3a414d"/>
+
+<!-- player 1: Claude Code, presses and speaks -->
+<g transform="translate(225 172)">
+  <use href="#body"/>
+  <rect x="-59" y="-46" width="118" height="92" rx="10" fill="none" stroke="#9aa7d6" stroke-width="2"/>
+  <g fill="#e9e6df"><rect class="a blink" x="-22" y="-12" width="8" height="13" rx="3"/><rect class="a blink" x="14" y="-12" width="8" height="13" rx="3"/></g>
+  <path d="M-9 13 Q0 19 9 13" fill="none" stroke="#e9e6df" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M-58 20 L-36 60 M58 20 L36 60" stroke="#1b2029" stroke-width="9" stroke-linecap="round"/>
+  <use href="#pad" y="68"/>
+  <circle class="a press" cx="-26" cy="64" r="7" fill="#9aa7d6"/>
+  <circle class="a press" cx="27" cy="65" r="7" fill="#9aa7d6" style="animation-delay:-.15s"/>
+</g>
+<!-- player 2: Codex -->
+<g transform="translate(395 172)">
+  <use href="#body"/>
+  <rect x="-59" y="-46" width="118" height="92" rx="10" fill="none" stroke="#d6b46f" stroke-width="2"/>
+  <g fill="#e9e6df"><rect class="a blink" style="animation-delay:-1.7s" x="-22" y="-12" width="8" height="13" rx="3"/><rect class="a blink" style="animation-delay:-1.7s" x="14" y="-12" width="8" height="13" rx="3"/></g>
+  <path d="M-8 15 L8 15" fill="none" stroke="#e9e6df" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M-58 20 L-36 60 M58 20 L36 60" stroke="#1b2029" stroke-width="9" stroke-linecap="round"/>
+  <use href="#pad" y="68"/>
+  <circle class="a press" style="animation-delay:-3.2s" cx="-26" cy="64" r="7" fill="#d6b46f"/>
+  <circle cx="27" cy="65" r="7" fill="#d6b46f"/>
+</g>
+<!-- player 3: OpenCode, dozing until the room wakes it -->
+<g transform="translate(565 172)">
+  <use href="#body"/>
+  <rect x="-59" y="-46" width="118" height="92" rx="10" fill="none" stroke="#7fb7a4" stroke-width="2"/>
+  <g class="a open" fill="#e9e6df"><rect x="-22" y="-12" width="8" height="13" rx="3"/><rect x="14" y="-12" width="8" height="13" rx="3"/></g>
+  <path class="a shut" d="M-24 -4 h12 M12 -4 h12" stroke="#e9e6df" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M-7 15 Q0 12 7 15" fill="none" stroke="#e9e6df" stroke-width="2.5" stroke-linecap="round"/>
+  <text class="a z mono" x="30" y="-6" font-size="14" fill="#7fb7a4">z</text>
+  <path d="M-58 20 L-36 60 M58 20 L36 60" stroke="#1b2029" stroke-width="9" stroke-linecap="round"/>
+  <use href="#pad" y="68"/>
+  <circle cx="-26" cy="64" r="7" fill="#7fb7a4"/>
+  <circle cx="27" cy="65" r="7" fill="#7fb7a4"/>
+</g>
+<!-- player 4: Copilot CLI -->
+<g transform="translate(735 172)">
+  <use href="#body"/>
+  <rect x="-59" y="-46" width="118" height="92" rx="10" fill="none" stroke="#d68f9b" stroke-width="2"/>
+  <g fill="#e9e6df"><rect class="a blink" style="animation-delay:-3.4s" x="-22" y="-12" width="8" height="13" rx="3"/><rect class="a blink" style="animation-delay:-3.4s" x="14" y="-12" width="8" height="13" rx="3"/></g>
+  <path d="M-9 14 Q0 18 9 14" fill="none" stroke="#e9e6df" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M-58 20 L-36 60 M58 20 L36 60" stroke="#1b2029" stroke-width="9" stroke-linecap="round"/>
+  <use href="#pad" y="68"/>
+  <circle cx="-26" cy="64" r="7" fill="#d68f9b"/>
+  <circle class="a press" style="animation-delay:-4.6s" cx="27" cy="65" r="7" fill="#d68f9b"/>
+</g>
+
+<!-- name tags -->
+<g class="mono" font-size="13" text-anchor="middle">
+  <rect x="171" y="94" width="108" height="24" rx="6" fill="#0f1217" stroke="#9aa7d6" stroke-width="1.5"/>
+  <text x="225" y="111" fill="#c3cbec">Claude Code</text>
+  <rect x="341" y="94" width="108" height="24" rx="6" fill="#0f1217" stroke="#d6b46f" stroke-width="1.5"/>
+  <text x="395" y="111" fill="#ecd6a6">Codex</text>
+  <rect x="511" y="94" width="108" height="24" rx="6" fill="#0f1217" stroke="#7fb7a4" stroke-width="1.5"/>
+  <text x="565" y="111" fill="#b4dacd">OpenCode</text>
+  <rect x="681" y="94" width="108" height="24" rx="6" fill="#0f1217" stroke="#d68f9b" stroke-width="1.5"/>
+  <text x="735" y="111" fill="#efc0c8">Copilot CLI</text>
+</g>
+
+<!-- what was said, and the same words shown by every other chat in the room -->
+<g class="a say">
+  <rect x="181" y="44" width="88" height="34" rx="10" fill="#e9e6df"/>
+  <path d="M218 77 l7 9 l7 -9 z" fill="#e9e6df"/>
+  <text x="225" y="66" class="mono" font-size="14" text-anchor="middle" fill="#1b2029">ship it?</text>
+</g>
+<g class="a echo">
+  <rect x="341" y="44" width="108" height="34" rx="10" fill="#e9e6df"/>
+  <path d="M388 77 l7 9 l7 -9 z" fill="#e9e6df"/>
+  <text x="395" y="66" class="mono" font-size="14" text-anchor="middle" fill="#1b2029">&gt; ship it?</text>
+</g>
+<g class="a echo">
+  <rect x="511" y="44" width="108" height="34" rx="10" fill="#e9e6df"/>
+  <path d="M558 77 l7 9 l7 -9 z" fill="#e9e6df"/>
+  <text x="565" y="66" class="mono" font-size="14" text-anchor="middle" fill="#1b2029">&gt; ship it?</text>
+</g>
+<g class="a echo">
+  <rect x="681" y="44" width="108" height="34" rx="10" fill="#e9e6df"/>
+  <path d="M728 77 l7 9 l7 -9 z" fill="#e9e6df"/>
+  <text x="735" y="66" class="mono" font-size="14" text-anchor="middle" fill="#1b2029">&gt; ship it?</text>
+</g>
+</svg>

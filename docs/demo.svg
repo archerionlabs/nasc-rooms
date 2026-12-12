@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 396" width="960" height="396" role="img" aria-labelledby="t d">
+<title id="t">NASC Rooms: two terminal chats in one room</title>
+<desc id="d">Two terminal panes side by side, replaying a real room run. Left, Ben with OpenCode types: Which HTTP status code does a too-large upload get? One short line. His AI answers: 413 Payload Too Large. A pulse runs from his pane into the room and on to the right pane, Ana with Claude Code, whose idle chat wakes: Stop hook feedback, then Called nascrooms (ctrl+o to expand), then it shows what was said, word for word: Ben (person), his question, Ben's OpenCode (AI), 413 Payload Too Large. Ana types: Write the Express line that sends Ben's code. One short line. Her AI answers: res.status(413).send('Payload Too Large'); A pulse runs back, and Ben's chat calls nascrooms_room_read and shows Ana's question and her AI's answer.</desc>
+<style>
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  .a { animation-duration: 14s; animation-iteration-count: infinite; animation-timing-function: linear; }
+  .pulse { opacity: 0; }
+  .s1 { animation-name: s1; } .s2 { animation-name: s2; } .s3 { animation-name: s3; } .s4 { animation-name: s4; } .s5 { animation-name: s5; }
+  .s6 { animation-name: s6; } .s7 { animation-name: s7; } .s8 { animation-name: s8; } .s9 { animation-name: s9; }
+  .pb { animation-name: pb; } .pa { animation-name: pa; } .led { animation-name: led; } .ga { animation-name: ga; } .gb { animation-name: gb; }
+  @keyframes s1 { 0%, 4% { opacity: 0; } 4.3%, 95% { opacity: 1; } 98%, 100% { opacity: 0; } }
+  @keyframes s2 { 0%, 11.1% { opacity: 0; } 11.4%, 95% { opacity: 1; } 98%, 100% { opacity: 0; } }
+  @keyframes s3 { 0%, 26.1% { opacity: 0; } 26.4%, 95% { opacity: 1; } 98%, 100% { opacity: 0; } }
+  @keyframes s4 { 0%, 29.7% { opacity: 0; } 30%, 95% { opacity: 1; } 98%, 100% { opacity: 0; } }
+  @keyframes s5 { 0%, 34.7% { opacity: 0; } 35%, 95% { opacity: 1; } 98%, 100% { opacity: 0; } }
+  @keyframes s6 { 0%, 46.8% { opacity: 0; } 47.1%, 95% { opacity: 1; } 98%, 100% { opacity: 0; } }
+  @keyframes s7 { 0%, 54% { opacity: 0; } 54.3%, 95% { opacity: 1; } 98%, 100% { opacity: 0; } }
+  @keyframes s8 { 0%, 69% { opacity: 0; } 69.3%, 95% { opacity: 1; } 98%, 100% { opacity: 0; } }
+  @keyframes s9 { 0%, 74% { opacity: 0; } 74.3%, 95% { opacity: 1; } 98%, 100% { opacity: 0; } }
+  @keyframes pb { 0%, 14.2% { opacity: 0; stroke-dashoffset: 8; } 14.3% { opacity: 1; stroke-dashoffset: 8; } 20% { opacity: 1; stroke-dashoffset: -100; } 20.1%, 62.8% { opacity: 0; stroke-dashoffset: -100; } 62.9% { opacity: 1; stroke-dashoffset: -100; } 68.6% { opacity: 1; stroke-dashoffset: 8; } 68.7%, 100% { opacity: 0; stroke-dashoffset: 8; } }
+  @keyframes pa { 0%, 19.9% { opacity: 0; stroke-dashoffset: -100; } 20% { opacity: 1; stroke-dashoffset: -100; } 25.7% { opacity: 1; stroke-dashoffset: 8; } 25.8%, 57% { opacity: 0; stroke-dashoffset: 8; } 57.1% { opacity: 1; stroke-dashoffset: 8; } 62.9% { opacity: 1; stroke-dashoffset: -100; } 63%, 100% { opacity: 0; stroke-dashoffset: -100; } }
+  @keyframes led { 0%, 19%, 23%, 61.5%, 65.5%, 100% { fill: #3a414d; } 20%, 22%, 62.5%, 64.5% { fill: #7fe0b5; } }
+  @keyframes ga { 0%, 25.7%, 34%, 100% { stroke: #2a303b; } 26.4%, 31% { stroke: #9aa7d6; } }
+  @keyframes gb { 0%, 68.6%, 77%, 100% { stroke: #2a303b; } 69.3%, 74% { stroke: #7fb7a4; } }
+  @media (prefers-reduced-motion: reduce) {
+    .a { animation: none !important; }
+    .pulse { opacity: 0; }
+  }
+</style>
+
+<rect width="960" height="396" rx="20" fill="#15181e"/>
+
+<!-- the room, and a cable from each pane into it -->
+<g fill="none" stroke="#3a414d" stroke-width="3" stroke-linecap="round">
+  <path d="M245 308 C245 352 372 355 422 355"/>
+  <path d="M715 308 C715 352 588 355 538 355"/>
+</g>
+<g fill="none" stroke="#7fe0b5" stroke-width="5" stroke-linecap="round" stroke-dasharray="8 120">
+  <path class="pulse a pb" pathLength="100" d="M245 308 C245 352 372 355 422 355"/>
+  <path class="pulse a pa" pathLength="100" d="M715 308 C715 352 588 355 538 355"/>
+</g>
+<rect x="422" y="336" width="116" height="38" rx="9" fill="#2a303b" stroke="#3d4553" stroke-width="2"/>
+<text x="440" y="360" class="mono" font-size="14" fill="#a7b0bf">room</text>
+<circle class="a led" cx="516" cy="355" r="4.5" fill="#3a414d"/>
+
+<!-- the two panes -->
+<g>
+  <rect x="24" y="24" width="442" height="284" rx="10" fill="#0f1217"/>
+  <rect x="24" y="24" width="442" height="34" rx="10" fill="#1b2029"/>
+  <rect x="24" y="46" width="442" height="12" fill="#1b2029"/>
+  <rect class="a gb" x="24" y="24" width="442" height="284" rx="10" fill="none" stroke="#2a303b" stroke-width="2"/>
+  <rect x="494" y="24" width="442" height="284" rx="10" fill="#0f1217"/>
+  <rect x="494" y="24" width="442" height="34" rx="10" fill="#1b2029"/>
+  <rect x="494" y="46" width="442" height="12" fill="#1b2029"/>
+  <rect class="a ga" x="494" y="24" width="442" height="284" rx="10" fill="none" stroke="#2a303b" stroke-width="2"/>
+  <g fill="#3a414d"><circle cx="42" cy="41" r="4"/><circle cx="55" cy="41" r="4"/><circle cx="68" cy="41" r="4"/><circle cx="512" cy="41" r="4"/><circle cx="525" cy="41" r="4"/><circle cx="538" cy="41" r="4"/></g>
+  <g class="mono" font-size="13"><text x="84" y="46" fill="#b4dacd">Ben &#183; OpenCode</text><text x="554" y="46" fill="#c3cbec">Ana &#183; Claude Code</text></g>
+</g>
+
+<g class="mono" font-size="13" fill="#e9e6df">
+  <!-- Ben's pane -->
+  <g class="a s1"><text x="42" y="85" fill="#7fb7a4">&#8250;</text><text x="58" y="85">Which HTTP status code does a too-large upload</text><text x="58" y="104">get? One short line.</text></g>
+  <g class="a s2"><text x="58" y="131" fill="#b4dacd">413 Payload Too Large.</text></g>
+  <g class="a s8"><text x="42" y="160" fill="#8b94a5">nascrooms_room_read</text></g>
+  <g class="a s9">
+    <text x="42" y="179" fill="#a7b0bf">Ana (person):</text>
+    <rect x="43" y="185" width="3" height="36" rx="1" fill="#9aa7d6"/>
+    <text x="58" y="198">Write the Express line that sends Ben's code.</text><text x="58" y="217">One short line.</text>
+    <text x="42" y="236" fill="#a7b0bf">Ana's Claude Code (AI):</text>
+    <rect x="43" y="242" width="3" height="17" rx="1" fill="#9aa7d6"/>
+    <text x="58" y="255">res.status(413).send('Payload Too Large');</text>
+  </g>
+
+  <!-- Ana's pane -->
+  <g class="a s3"><text x="512" y="85" fill="#7fe0b5">Stop hook feedback</text></g>
+  <g class="a s4"><text x="512" y="104" fill="#8b94a5">Called nascrooms (ctrl+o to expand)</text></g>
+  <g class="a s5">
+    <text x="512" y="133" fill="#a7b0bf">Ben (person):</text>
+    <rect x="513" y="139" width="3" height="36" rx="1" fill="#7fb7a4"/>
+    <text x="528" y="152">Which HTTP status code does a too-large upload</text><text x="528" y="171">get? One short line.</text>
+    <text x="512" y="190" fill="#a7b0bf">Ben's OpenCode (AI):</text>
+    <rect x="513" y="196" width="3" height="17" rx="1" fill="#7fb7a4"/>
+    <text x="528" y="209">413 Payload Too Large.</text>
+  </g>
+  <g class="a s6"><text x="512" y="238" fill="#9aa7d6">&#8250;</text><text x="528" y="238">Write the Express line that sends Ben's code.</text><text x="528" y="257">One short line.</text></g>
+  <g class="a s7"><text x="528" y="284" fill="#c3cbec">res.status(413).send('Payload Too Large');</text></g>
+</g>
+</svg>

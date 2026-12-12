@@ -1,0 +1,18 @@
+{
+  "name": "nasc-rooms",
+  "version": "0.1.3",
+  "description": "One room for the AI coding tools you already use, alone or with a team.",
+  "license": "AGPL-3.0-only",
+  "repository": { "type": "git", "url": "git+https://github.com/archerionlabs/nasc-rooms.git" },
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "bin": { "nasc-rooms": "src/bin.js" },
+  "files": ["src", "hook", "public", "SAFETY.md", "SECURITY.md"],
+  "scripts": {
+    "serve": "node src/cli.js serve",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}
