@@ -132,7 +132,9 @@ button.plain:hover { background: var(--paper); border-color: var(--ink); }
    voice notes. */
 .voice-line { margin: 0.2rem 0 0; color: var(--soft); font-size: 0.9rem; }
 .voice-line:not(:has(#voice-line:not(:empty), #voice-why:not([hidden]))) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
-/* At the top of the voice notes: this page's own state, its switch, and what the switch means. */
+/* At the top of the voice notes: this page's own state, its switch, what the switch means, and the room's minutes used. */
+.notes-head:not(:has(> :not([hidden]))) { display: none; }
+.notes-head #notes-used { margin: 0; }
 .notes-me { margin: 0 0 0.6rem; font-size: 0.95rem; }
 .notes-me .row { align-items: center; gap: 0.4rem 0.6rem; margin: 0; }
 .notes-me .row span { flex: 1 1 100%; font-weight: 650; } /* the switch on a line of its own, under its words */
@@ -167,9 +169,10 @@ html[data-tab="chat"] #say .field.grow { flex: 1 1 auto; min-width: 0; }
   html[data-tab="chat"] .conversation { display: flex; flex-direction: column; min-height: auto; }
   html[data-tab="chat"] #log { flex: 1; min-height: 7rem; overflow-y: auto; display: flex; flex-direction: column; padding-right: 0.25rem; overflow-anchor: none; }
   html[data-tab="chat"] #log > :first-child { margin-top: auto; }
-  html[data-tab="chat"] #notes { overflow-y: auto; padding-right: 0.25rem; overflow-anchor: none; } /* follow() in room.js keeps the place */
-  /* This page's own state, its switch and what it means stay in view at the top of the notes as they scroll. */
-  html[data-tab="chat"] #notes .notes-me { position: sticky; top: 0; z-index: 1; background: var(--paper); padding: 0.2rem 0 0.4rem; }
+  html[data-tab="chat"] #notes { overflow-y: auto; padding-right: 0.25rem; overflow-anchor: none; scroll-padding-top: calc(var(--notes-head, 0px) + 0.5rem); } /* follow() in room.js keeps the place */
+  /* This page's own state, its switch, what it means and the minutes used stay in view at the top of the notes as they
+     scroll, over a rule, so what scrolls under them reads as scrolled and not cut. */
+  html[data-tab="chat"] #notes .notes-head { position: sticky; top: 0; z-index: 1; background: var(--paper); padding: 0.2rem 0 0.5rem; border-bottom: 1px solid var(--line); }
 }
 /* Not so tall: the Conversation heading gives way, still read by a screen reader. */
 @media (max-height: 45rem) { html[data-tab="chat"] #log-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }

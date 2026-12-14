@@ -123,6 +123,9 @@ addEventListener('hashchange', () => goTo(location.hash.slice(1), true) && histo
 // and not behind it: the page's scroll-padding-top follows the header's height (room.css).
 const sizeHead = () => document.documentElement.style.setProperty('--head', `${$('top').offsetHeight}px`);
 new ResizeObserver(sizeHead).observe($('top'));
+// The same for the top of the voice notes, which stays in view as they scroll on Chat: a Copy button reached by Tab stops
+// under it.
+new ResizeObserver(() => $('notes').style.setProperty('--notes-head', `${$('notes-head').offsetHeight}px`)).observe($('notes-head'));
 
 // Keeps `scroller` at its end while the person is there, as `list` grows, as anything else in the scroller changes, or as
 // the scroller changes size, as when Chat opens. Scrolled up, they keep their place, and `button` shows when something

@@ -80,6 +80,8 @@ test('nasc-rooms open shows its page on 127.0.0.1 only, with its key in the addr
   assert.equal(texts[2], readFileSync(new URL('../public/room.css', import.meta.url), 'utf8'));
   assert.equal(texts[3], readFileSync(new URL('../src/page/open.css', import.meta.url), 'utf8'));
   assert.ok(texts[0].includes('<link rel="stylesheet" href="/room.css">\n<link rel="stylesheet" href="/open.css">')); // its own rules after the shared ones
+  const icon = await fetch(origin + '/favicon.ico'); // the tab's icon, the room page's
+  assert.deepEqual([icon.status, icon.headers.get('content-type'), Buffer.from(await icon.arrayBuffer())], [200, 'image/x-icon', readFileSync(new URL('../public/favicon.ico', import.meta.url))]);
   const { status, body } = await api('/api/choices');
   assert.equal(status, 200);
   // Opened alone: what the guided start offers, the server it would use by default, and no AI tool, none being on the path.

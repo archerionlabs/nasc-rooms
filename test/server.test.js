@@ -1125,7 +1125,7 @@ test('a room page that stops reading is cut off once a megabyte waits for it', a
 
 both('the page and its files carry the security headers, and the page links to its source, as the licence asks of a network service', async (host) => {
   await withServer(host, async ({ base }) => {
-    for (const [path, type] of [['/', 'text/html'], ['/r/ABCD2345EFGH', 'text/html'], ['/room.js', 'text/javascript'], ['/room.css', 'text/css'], ['/privacy', 'text/html'], ['/terms', 'text/html'], ['/install.ps1', 'text/plain'], ['/install.sh', 'text/plain']]) {
+    for (const [path, type] of [['/', 'text/html'], ['/r/ABCD2345EFGH', 'text/html'], ['/room.js', 'text/javascript'], ['/room.css', 'text/css'], ['/privacy', 'text/html'], ['/terms', 'text/html'], ['/install.ps1', 'text/plain'], ['/install.sh', 'text/plain'], ['/favicon.ico', 'image/x-icon']]) {
       const res = await fetch(base + path);
       assert.deepEqual([res.status, res.headers.get('content-type').split(';')[0], res.headers.get('x-content-type-options')], [200, type, 'nosniff'], path);
       assert.match(res.headers.get('content-security-policy'), /^default-src 'none'; script-src 'self';/, path);
@@ -1133,6 +1133,8 @@ both('the page and its files carry the security headers, and the page links to i
     // The one-line installers, served as they are in public/.
     for (const file of ['install.ps1', 'install.sh'])
       assert.equal(await (await fetch(`${base}/${file}`)).text(), readFileSync(new URL(`../public/${file}`, import.meta.url), 'utf8'), file);
+    // The tab's icon, byte for byte.
+    assert.deepEqual(Buffer.from(await (await fetch(`${base}/favicon.ico`)).arrayBuffer()), readFileSync(new URL('../public/favicon.ico', import.meta.url)));
     assert.match(await (await fetch(base)).text(), /under the AGPL-3\.0: <a id="source" href="https:\/\/github\.com\/archerionlabs\/nasc-rooms">get the source code<\/a>/);
     assert.match(await (await fetch(base)).text(), /No account needed\. <span id="nasc-pitch" hidden>Love NASC Rooms\? <a href="https:\/\/archerionlabs\.com\/nasc\?r=rooms-page">NASC, the full product<\/a>, has a deeper version of rooms\. <\/span><a href="\/privacy">/);
     // The home page links to both, and each says which service it covers, since any copy of the server serves them.

@@ -13,6 +13,7 @@ const STATIC = {
   '/room.css': ['room.css', 'text/css; charset=utf-8'],
   '/privacy': ['privacy.html', 'text/html; charset=utf-8'],
   '/terms': ['terms.html', 'text/html; charset=utf-8'],
+  '/favicon.ico': ['favicon.ico', 'image/x-icon'], // the Archerion Labs mark, which a browser asks for by itself
   // The one-line installers, as text, for irm | iex and curl | sh.
   '/install.ps1': ['install.ps1', 'text/plain; charset=utf-8'],
   '/install.sh': ['install.sh', 'text/plain; charset=utf-8'],

@@ -23,6 +23,7 @@ const FILES = {
   '/open.js': ['./page/open.js', 'text/javascript; charset=utf-8'],
   '/room.css': ['../public/room.css', 'text/css; charset=utf-8'],
   '/open.css': ['./page/open.css', 'text/css; charset=utf-8'], // this page's own look, after the room page's
+  '/favicon.ico': ['../public/favicon.ico', 'image/x-icon'],
 };
 // The fields each answer may have, every one a string.
 const FIELDS = { '/api/go': ['act', 'where', 'shares', 'code', 'name', 'tool', 'may', 'folder', 'ignorePage'], '/api/browse': [], '/api/cancel': [] };

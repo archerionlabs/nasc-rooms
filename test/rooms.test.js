@@ -1051,7 +1051,7 @@ test('the room page says how much of the voice notes time is used, in minutes to
   assert.equal(notesUsed({ used: 1213, max: 1200 }), '20.2 of 20 minutes of voice notes used. This room has none left.');
   // Quiet: no live region on it, inside the voice notes.
   assert.ok(html.includes('<p id="notes-used" class="hint" hidden></p>'));
-  assert.ok(html.indexOf('id="notes-used"') > html.indexOf('<section id="notes"'));
+  assert.ok(html.indexOf('id="notes-used"') > html.indexOf('<div id="notes-head" class="notes-head">') && html.indexOf('id="notes-used"') < html.indexOf('What people said in voice')); // in the top of the notes, which stays in view
 });
 
 test('a voice note carries the voice number of the page that sent it, given at its first note kept, the same through a new name, and never used again', () => {
@@ -2240,6 +2240,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   // scrolls to stops under it. The tagline, out of the header, shows on wide screens only.
   assert.ok(html.includes('</header>\n<p class="tag wide">One room for the AI coding tools you already use. Beta.</p>'));
   assert.ok(page.includes("const sizeHead = () => document.documentElement.style.setProperty('--head', `${$('top').offsetHeight}px`);\nnew ResizeObserver(sizeHead).observe($('top'));"));
+  assert.ok(page.includes("new ResizeObserver(() => $('notes').style.setProperty('--notes-head', `${$('notes-head').offsetHeight}px`)).observe($('notes-head'));"));
   // The markup has no tab, tablist or tabpanel: the script makes them, so without it every section shows, Download too.
   assert.doesNotMatch(html, /role="tab|aria-selected/);
   assert.deepEqual(html.match(/aria-controls="[a-z-]+"/g), ['aria-controls="notes"']); // the Voice notes button's, not a tab's
@@ -2256,7 +2257,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   const order = ['<h2 class="small">In the room</h2>', 'id="chats"', 'id="watching"', 'id="mode"', '<section id="you"', '<div id="connect">', '<h2 class="small">Start your AI</h2>', '<p>Start your AI coding tool, such as Claude Code or Codex, in this room, so its chat can read the room and post in it.</p>', 'id="click-join"', 'A chat woken by the room shows its person what was said', '<details id="terminal"', '<div id="invite">', '<h2 class="small">Invite</h2>', 'id="room-link"', 'id="copy-link"', 'id="mail-link"'].map((s) => lobby.indexOf(s));
   assert.ok(order.every((i, n) => i > (n ? order[n - 1] : -1)), order.join(' '));
   const chat = part('chat');
-  assert.deepEqual([...chat.matchAll(/ id="([a-z-]+)"/g)].map((m) => m[1]), ['chat', 'log-title', 'log', 'log-new', 'voice-line', 'voice-why', 'chat-ais', 'notes-toggle', 'notes-unseen', 'say', 'text', 'notes', 'notes-title', 'notes-me', 'notes-me-text', 'notes-me-on', 'notes-me-off', 'notes-me-what', 'notes-used', 'notes-none', 'notes-copied', 'notes-list', 'notes-new']);
+  assert.deepEqual([...chat.matchAll(/ id="([a-z-]+)"/g)].map((m) => m[1]), ['chat', 'log-title', 'log', 'log-new', 'voice-line', 'voice-why', 'chat-ais', 'notes-toggle', 'notes-unseen', 'say', 'text', 'notes', 'notes-title', 'notes-head', 'notes-me', 'notes-me-text', 'notes-me-on', 'notes-me-off', 'notes-me-what', 'notes-used', 'notes-none', 'notes-copied', 'notes-list', 'notes-new']);
   assert.ok(chat.includes('<div class="beside">\n        <div class="conversation">') && chat.includes('<section id="notes" aria-labelledby="notes-title" tabindex="0" hidden>\n          <h2 class="small" id="notes-title">Voice notes</h2>') && chat.includes('<p id="notes-copied" class="hint" role="status"></p>'));
   // The conversation and the notes scroll on their own, so each can take the focus for the keys; New messages and New
   // voice notes are said politely as they show; the toggle names itself and the notes it shows, and says if it is pressed.
@@ -2268,7 +2269,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   assert.ok(chat.includes('<p class="voice-line"><span id="voice-line" role="status"></span> <a id="voice-why" href="#voice-notice" hidden>What voice shares</a></p>'));
   // On Chat the question and the switch come with the notice's essential sentence, which the buttons point at: where the
   // audio goes, who reads the text, and that the answer holds for later rooms.
-  assert.ok(chat.includes('<div id="notes-me" class="notes-me" hidden>\n            <p class="row"><span id="notes-me-text"></span> <button id="notes-me-on" type="button" aria-describedby="notes-me-what">Yes</button> <button id="notes-me-off" type="button" class="plain" aria-describedby="notes-me-what">No</button></p>\n            <p id="notes-me-what" class="hint">With it on, your audio goes to this server and a Cloudflare speech model, anyone with the room code can read the text, and this browser keeps your answer for later rooms.</p>'));
+  assert.ok(chat.includes('<div id="notes-head" class="notes-head">\n            <div id="notes-me" class="notes-me" hidden>\n              <p class="row"><span id="notes-me-text"></span> <button id="notes-me-on" type="button" aria-describedby="notes-me-what">Yes</button> <button id="notes-me-off" type="button" class="plain" aria-describedby="notes-me-what">No</button></p>\n              <p id="notes-me-what" class="hint">With it on, your audio goes to this server and a Cloudflare speech model, anyone with the room code can read the text, and this browser keeps your answer for later rooms.</p>'));
   // On Chat the long warning gives way to one line, after it and outside the tabs.
   assert.ok(html.includes('Do not paste secrets.</p>\n  <p id="shared-short" class="shared-short">Everyone with the code sees this room. Do not paste secrets.</p>'));
   // Each place with Copy buttons has its own copy line, as its direct child, and copy() writes to the nearest one.
@@ -2303,7 +2304,11 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   for (const rule of [
     '@media (min-height: 30.01rem) and (min-width: 30.01rem), (min-height: 36.01rem) {\n  html[data-tab="chat"] body { height: 100dvh; display: flex; flex-direction: column;',
     '  html[data-tab="chat"] .conversation { display: flex; flex-direction: column; min-height: auto; }',
-    '  html[data-tab="chat"] #notes .notes-me { position: sticky; top: 0;',
+    // The person's own switch and the minutes used stay at the top of the notes over a rule, empty or not shown when
+    // neither is, and a Copy button reached by Tab stops under them.
+    '  html[data-tab="chat"] #notes .notes-head { position: sticky; top: 0; z-index: 1; background: var(--paper); padding: 0.2rem 0 0.5rem; border-bottom: 1px solid var(--line); }',
+    '.notes-head:not(:has(> :not([hidden]))) { display: none; }',
+    'scroll-padding-top: calc(var(--notes-head, 0px) + 0.5rem); }',
     '  html[data-tab="chat"] #chat.notes-view .voice-line { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }',
     '@media (max-height: 30rem), (max-width: 30rem) and (max-height: 36rem) {\n  header.top { position: static; }',
     '.voice-line:not(:has(#voice-line:not(:empty), #voice-why:not([hidden]))) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }',
