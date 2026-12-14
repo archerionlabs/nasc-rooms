@@ -381,6 +381,10 @@ both('NASC_ROOMS_TOKEN makes the API need its token, and NASC_ROOMS_OFF switches
   await withServer(host, async ({ base }) => {
     assert.equal(await start(base), 401);
     assert.equal(await start(base, { Authorization: 'Bearer t' }), 201);
+    // Only the token itself, in the header or the address.
+    for (const auth of ['Bearer tt', 'Bearer ', 't', 'bearer t']) assert.equal(await start(base, { Authorization: auth }), 401, auth);
+    assert.equal((await fetch(`${base}/api/rooms/ZZZZ2222?token=t`)).status, 404);
+    assert.equal((await fetch(`${base}/api/rooms/ZZZZ2222?token=tt`)).status, 401);
     // A wrong token counts against the caller's requests like any other, so guessing it meets the limit.
     let last;
     for (let i = 0; i < 601; i++) last = (await fetch(`${base}/api/rooms/ZZZZ2222?token=guess${i}`)).status;

@@ -109,7 +109,7 @@ async function joinRoom(code, saved) {
   const timed = watchRoom(joined, reply.limit, options.app ? (line) => stopTool(line) : undefined);
   const prompt = firstPrompt(options, reply);
   const record = recordFile(setup.launch, prompt);
-  writeJson(record, joined);
+  writeJson(record, joined, true);
   cleanups.push(() => rmSync(record, { force: true })); // a tool that never took it
 
   const page = showJoin(options, reply, setup.notes, timed);

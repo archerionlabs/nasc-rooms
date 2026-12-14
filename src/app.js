@@ -512,8 +512,8 @@ export function createHandler(env, policy, rooms, asset) {
       const [room, key] = isMcp ? [chat?.code, chat?.key] : [url.pathname.split('/')[3], body.key];
       const who = isMember(room, key) ? `chat:${key}` : isPage(room, key) ? `page:${key}` : ip;
       if (!allow('all', who, rooms.limits.requestsPerMinute, 60_000)) return json(429, { error: 'slow_down', message: 'Too many requests. Wait a minute.' });
-      // After the count, so guessing the token meets the limit like any other request.
-      if (token && request.headers.get('authorization') !== `Bearer ${token}` && url.searchParams.get('token') !== token)
+      // After the count, so guessing the token meets the limit like any other request. Compared in constant time.
+      if (token && !sameKey(request.headers.get('authorization'), `Bearer ${token}`) && !sameKey(url.searchParams.get('token'), token))
         return json(401, { error: 'token', message: 'This NASC Rooms server needs its access token.' });
 
       if (!isMcp) return await handleApi(request, url, body, ip);

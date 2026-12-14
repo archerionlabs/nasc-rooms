@@ -17,13 +17,20 @@ const WINDOWS = process.platform === 'win32';
 const SHELLS = WINDOWS ? ['powershell.exe', ...(spawnSync('pwsh.exe', ['-NoProfile', '-Command', 'exit']).status === 0 ? ['pwsh.exe'] : [])] : ['sh'];
 const PROGRAM = Buffer.from('a stand-in for the program\n');
 const NAMES = ['windows-x64.exe', 'macos-arm64', 'macos-x64', 'linux-x64', 'linux-arm64'].map((n) => `nasc-rooms-${n}`);
+// install.ps1 installs only a program Windows finds validly signed, by Archerion LLC or in test mode by the signer
+// NASC_ROOMS_TEST_SIGNER names. The stand-in for a signed program is a copy of Windows' own whoami.exe, whose catalog
+// signature a copy keeps, and that signer is the one it names.
+const WHOAMI = join(process.env.SystemRoot ?? '', 'System32', 'whoami.exe');
+const SIGNED = WINDOWS ? readFileSync(WHOAMI) : PROGRAM;
+const SIGNER = WINDOWS ? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-AuthenticodeSignature -LiteralPath '${WHOAMI}').SignerCertificate.Subject`], { encoding: 'utf8', env: { ...process.env, PSModulePath: undefined } }).stdout.trim() : '';
 
 // A release whose SHA256SUMS.txt matches its programs ('good'), does not ('changed'), or that has no programs
-// ('missing'). It serves the installers too, from public/.
+// ('missing'), or whose programs match but are not signed ('unsigned'). It serves the installers too, from public/.
 async function withRelease(release, run) {
-  const hash = createHash('sha256').update(release === 'changed' ? 'another program' : PROGRAM).digest('hex');
+  const program = release === 'unsigned' ? PROGRAM : SIGNED;
+  const hash = createHash('sha256').update(release === 'changed' ? 'another program' : program).digest('hex');
   const files = { 'SHA256SUMS.txt': NAMES.map((n) => `${hash}  ${n}\n`).join('') };
-  if (release !== 'missing') for (const n of NAMES) files[n] = PROGRAM;
+  if (release !== 'missing') for (const n of NAMES) files[n] = program;
   for (const n of ['install.ps1', 'install.sh']) files[n] = readFileSync(new URL(`../public/${n}`, import.meta.url));
   const server = createServer((req, res) => {
     const body = files[req.url.slice(1)];
@@ -43,9 +50,9 @@ async function withRelease(release, run) {
 
 // Each shell builds its own module path, as in a new terminal. The one PowerShell 7 hands on, when it started this
 // run, leads Windows PowerShell to PowerShell 7's copies of its own modules, where it finds no Get-FileHash.
-const install = (shell, base, dir) =>
+const install = (shell, base, dir, more = {}) =>
   new Promise((resolve) => {
-    const env = { ...process.env, PSModulePath: undefined, NASC_ROOMS_TEST_BASE: base, NASC_ROOMS_TEST_DIR: dir };
+    const env = { ...process.env, PSModulePath: undefined, NASC_ROOMS_TEST_BASE: base, NASC_ROOMS_TEST_DIR: dir, NASC_ROOMS_TEST_SIGNER: SIGNER, ...more };
     const args = WINDOWS ? ['-NoProfile', '-NonInteractive', '-Command', `irm ${base}/install.ps1 | iex`] : ['-c', `curl -fsSL ${base}/install.sh | sh`];
     execFile(shell, args, { env }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, out: stdout + stderr }));
   });
@@ -56,7 +63,7 @@ for (const shell of SHELLS) {
       const first = await install(shell, base, dir);
       assert.equal(first.code, 0, first.out);
       const program = join(dir, WINDOWS ? 'nasc-rooms.exe' : 'nasc-rooms');
-      assert.deepEqual(readFileSync(program), PROGRAM);
+      assert.deepEqual(readFileSync(program), SIGNED);
       assert.deepEqual(readdirSync(dir), [WINDOWS ? 'nasc-rooms.exe' : 'nasc-rooms']); // nothing left behind
       assert.match(first.out, /Installed NASC Rooms at .+, checked against the release's SHA256SUMS\.txt\./);
       // Test mode leaves the real PATH alone and shows what it would set; sh shows the line to add.
@@ -98,6 +105,18 @@ for (const shell of SHELLS) {
       assert.match(out.replace(/\s+/g, ' '), /The download does not match the release's SHA256SUMS\.txt, so nothing was installed\./);
       assert.deepEqual(readdirSync(dir), []);
     });
+  });
+
+  test(`the installer, run by ${shell}, stops and installs nothing when the program it checked is unsigned, or signed by anyone but Archerion LLC`, { skip: !WINDOWS }, async () => {
+    const refused = async (release, more) =>
+      withRelease(release, async (base, dir) => {
+        const { code, out } = await install(shell, base, dir, more);
+        assert.notEqual(code, 0, out);
+        assert.match(out.replace(/\s+/g, ' '), /The download is not signed by Archerion LLC, so nothing was installed\./);
+        assert.deepEqual(readdirSync(dir), []);
+      });
+    await refused('unsigned');
+    await refused('good', { NASC_ROOMS_TEST_SIGNER: undefined }); // Windows' own signature, where Archerion LLC's is expected
   });
 
   test(`the installer, run by ${shell}, says in one sentence when the release has no program for this computer, and removes the folder it made`, async () => {

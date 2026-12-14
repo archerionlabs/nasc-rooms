@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, rmSync,
-  rmdirSync,
+  rmdirSync, statSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
@@ -45,9 +45,23 @@ export const putAllBack = () => {
   }
 };
 
-export const writeJson = (file, data) => {
+// On macOS and Linux a file that holds a chat key is its owner's alone, since the key acts as that chat: one that was
+// there already is made so before the key goes in. Returns the mode it had, which goes back with it (modeBack).
+const writeKeyed = (file, text) => {
+  let mode;
+  if (process.platform !== 'win32' && existsSync(file)) {
+    mode = statSync(file).mode & 0o777;
+    chmodSync(file, 0o600);
+  }
+  writeFileSync(file, text, { mode: 0o600 });
+  return mode;
+};
+const modeBack = (file, mode) => process.platform !== 'win32' && Number.isInteger(mode) && existsSync(file) && chmodSync(file, mode);
+
+// `keyed` for a file that holds a chat key.
+export const writeJson = (file, data, keyed = false) => {
   mkdirSync(resolve(file, '..'), { recursive: true });
-  writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+  (keyed ? writeKeyed : writeFileSync)(file, JSON.stringify(data, null, 2) + '\n');
 };
 // A file a join writes in the project folder, or its folder there, that is a link would carry the write to whatever it
 // points to, such as Codex's or Claude Code's own settings. The link, if one is: such a file is never written or put back.
@@ -185,16 +199,20 @@ export const stripToml = (text) => {
 // many ways and across lines, so any mention of nascrooms outside our block counts as theirs. As a whole word only: the name can also turn up inside a longer word.
 export const theirToml = (text) => /\bnascrooms\b/i.test(stripToml(text));
 
-// Codex reads its room connection and its hooks from files in the folder.
+// Codex reads its room connection and its hooks from files in the folder. Returns the mode config.toml had, if any.
 export function addCodex(dir, server, room, key, hooks) {
   const toml = join(dir, '.codex', 'config.toml');
   const text = existsSync(toml) ? readFileSync(toml, 'utf8') : '';
   mkdirSync(join(dir, '.codex'), { recursive: true });
-  writeFileSync(toml, stripToml(text) + codexToml(server, room, key));
+  const mode = writeKeyed(toml, stripToml(text) + codexToml(server, room, key));
   setHooks(join(dir, '.codex', 'hooks.json'), hooks);
+  return mode;
 }
 
-export function removeCodex(dir) {
+// `mode`, from addCodex, goes back on config.toml with its text.
+// shortcut: after a killed join, undo or the next join has no mode to put back, so config.toml stays its owner's alone; keep
+// the mode in NASC_ROOMS_HOME, as the Claude app join's copy does, if anyone minds.
+export function removeCodex(dir, mode) {
   const did = [];
   const hooks = join(dir, '.codex', 'hooks.json');
   if (existsSync(hooks) && isOurs(readFileSync(hooks, 'utf8'))) {
@@ -209,6 +227,7 @@ export function removeCodex(dir) {
     if (linkIn(dir, toml)) did.push(leftLink(toml));
     else {
       putBack(toml, stripToml(readFileSync(toml, 'utf8')));
+      modeBack(toml, mode);
       did.push(`removed the nascrooms server from ${slash(toml)}`);
     }
   }
@@ -269,14 +288,15 @@ export function addFolderJoin(dir, server, room, key, tool, hooks) {
   writeJson(settings, s);
   const m = readJson(mcp);
   m.mcpServers = { ...m.mcpServers, nascrooms: tool === 'devin' ? { url: `${server}/mcp`, transport: 'http', headers: chatHeader(room, key) } : claudeMcp(server, room, key).nascrooms };
-  writeJson(mcp, m);
+  writeJson(mcp, m, true);
 }
 
-// The two files as they were before the join, kept in NASC_ROOMS_HOME until it ends, so they go back byte for byte.
+// The two files as they were before the join, and their modes (`modes`), kept in NASC_ROOMS_HOME until it ends, so they go
+// back byte for byte.
 export const folderJoinCopy = (home, dir, tool = 'claude') => join(home, 'launch', `${folderLaunch(tool, dir)}.before.json`);
 // Puts back a Claude app or Devin join's two files: as they were, from that copy, when nothing else in them changed
-// meanwhile; else with only NASC Rooms' part taken out, so a permission Claude Code saved meanwhile stays.
-// A file with nothing of ours in it, or that is no longer plain JSON, is left as it is.
+// meanwhile; else with only NASC Rooms' part taken out, so a permission Claude Code saved meanwhile stays. Either way
+// with the mode each had. A file with nothing of ours in it, or that is no longer plain JSON, is left as it is.
 export function removeFolderJoin(home, dir, tool = 'claude') {
   let before = {};
   try {
@@ -310,6 +330,7 @@ export function removeFolderJoin(home, dir, tool = 'claude') {
       const left = withoutJoin[name](now, tool);
       if (typeof before[name] === 'string' && isDeepStrictEqual(left, withoutJoin[name](parse(before[name]), tool))) writeFileSync(file, before[name]);
       else putBackJson(file, left);
+      modeBack(file, before.modes?.[name]); // once the key is out
       did.push(`removed NASC Rooms' part from ${slash(file)}`);
     } catch (e) {
       stuck = true;

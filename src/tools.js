@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -46,7 +46,9 @@ async function setupFolder({ tool, dir, launchDir, seat, server }, hooksForLaunc
   const before = Object.entries(folderJoinFiles(dir, tool)).map(([name, file]) => [
     name, existsSync(file) ? readFileSync(file, 'utf8') : null,
   ]);
-  writeJson(copy, Object.fromEntries(before));
+  // And each one's mode, which goes back with it: the join makes the file with the key its owner's alone.
+  const modes = Object.entries(folderJoinFiles(dir, tool)).filter(([, file]) => existsSync(file)).map(([name, file]) => [name, statSync(file).mode & 0o777]);
+  writeJson(copy, { ...Object.fromEntries(before), modes: Object.fromEntries(modes) });
   const wire = (room, key) => addFolderJoin(dir, server, room, key, tool, hooksForLaunch(launch));
   return { launch, wire };
 }
@@ -101,7 +103,7 @@ function setupClaude({ seat, launchDir, server, guest, extra }) {
   });
   // The permission mode stays the person's: their settings and flags apply as they always do.
   writeJson(files[1], { permissions: { allow: ALLOW }, hooks: claudeHooks(launch) });
-  const wire = (room, key) => writeJson(files[0], { mcpServers: claudeMcp(server, room, key) });
+  const wire = (room, key) => writeJson(files[0], { mcpServers: claudeMcp(server, room, key) }, true);
   const argsFor = (prompt) => [prompt, '--mcp-config', files[0], '--settings', files[1], ...(guest ? ['--restricted', '--strict-mcp-config', '--tools', 'ToolSearch'] : []), ...extra];
   const notes = [
     guest
@@ -158,7 +160,7 @@ function setupCopilot({ seat, launchDir, server, extra, posting, headless }) {
   // The extension runs the hook's copy under this node, by its full path, as the hooks do.
   writeJson(join(plugin, 'extensions', 'nascrooms', 'join.json'), { node: process.execPath, hook: singleProgram ? hookArgs : HOOK, launch });
   writeFileSync(join(plugin, 'extensions', 'nascrooms', 'extension.mjs'), readFileSync(new URL('../hook/copilot.mjs', import.meta.url)));
-  const wire = (room, key) => writeJson(mcp, { mcpServers: claudeMcp(server, room, key) }); // Copilot reads the same shape
+  const wire = (room, key) => writeJson(mcp, { mcpServers: claudeMcp(server, room, key) }, true); // Copilot reads the same shape
   // The prompt goes last, after -i, or after the person's own -p when that ends what they passed,
   // so `-- -p` runs Copilot headless. Copilot loads extensions only with its experimental features
   // on, and has no narrower switch, so an interactive chat gets --experimental, unless the person
@@ -186,8 +188,9 @@ async function setupCodexFolder({ seat, launchDir, server, dir, extra, posting, 
   // chat and taken out when it closes. Passing them as launch flags instead would cut the chat off
   // from Codex's background server, which is how it gets woken.
   const launch = folderLaunch('codex', dir);
-  holdFolder(launchDir, seat, launch, () => removeCodex(dir).forEach((d) => d.startsWith('left ') && console.error(`NASC Rooms: ${d}`)), 'Codex');
-  const wire = (room, key) => addCodex(dir, server, room, key, codexHooks(launch));
+  let mode; // the folder's own config.toml's, put back with it
+  holdFolder(launchDir, seat, launch, () => removeCodex(dir, mode).forEach((d) => d.startsWith('left ') && console.error(`NASC Rooms: ${d}`)), 'Codex');
+  const wire = (room, key) => (mode = addCodex(dir, server, room, key, codexHooks(launch)));
   // The prompt goes last, so `-- exec ...` runs Codex headless.
   const argsFor = (prompt) => [...extra, prompt];
   const notes = [

@@ -24,14 +24,14 @@ export class Starts extends DurableObject {
     super(ctx, env);
     this.starts = new StartsObject(ctx.storage);
   }
-  take(ip, perDay, counts) {
-    return this.starts.take(ip, perDay, counts);
+  take(ip, perDay, counts, who) {
+    return this.starts.take(ip, perDay, counts, who);
   }
   giveBack(day) {
     return this.starts.giveBack(day);
   }
-  tally(names) {
-    return this.starts.tally(names);
+  tally(names, who) {
+    return this.starts.tally(names, who);
   }
   stats() {
     return this.starts.stats();

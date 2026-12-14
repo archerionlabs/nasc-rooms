@@ -1,17 +1,17 @@
 # NASC Rooms installer for Windows, for Windows PowerShell 5.1 and PowerShell 7:
 #   irm https://rooms.archerionlabs.com/install.ps1 | iex
 # It downloads the program for this computer and SHA256SUMS.txt from the latest GitHub release, stops unless
-# the two match, installs to %LOCALAPPDATA%\Programs\NASC Rooms, adds that folder to this account's PATH
-# when it is missing, registers nasc-rooms:// links for this account, and adds a Start Menu shortcut for it. No
-# admin rights, and no PowerShell setting is changed. Run it again to update.
+# the two match and the program is signed by Archerion LLC, installs to %LOCALAPPDATA%\Programs\NASC Rooms, adds
+# that folder to this account's PATH when it is missing, registers nasc-rooms:// links for this account, and adds a
+# Start Menu shortcut for it. No admin rights, and no PowerShell setting is changed. Run it again to update.
 # The program runs this same script, from the copy it carries, when it installs itself (opened by a double-click, or
 # nasc-rooms install): NASC_ROOMS_FROM then names the program file to install, and nothing is downloaded.
 # A link and the shortcut start the program through Windows' own conhost.exe in its headless mode, so no console
 # window opens: the page the program shows in the browser is all a person sees.
-# NASC_ROOMS_TEST_BASE, NASC_ROOMS_TEST_DIR and NASC_ROOMS_TEST_SCHEME are for tests only: another download address; a
-# folder to install to, in which case the PATH, the link command and the shortcut are only shown; and, with that folder,
-# a scheme name starting nasc-rooms-test, which is then registered for real in place of nasc-rooms, with the shortcut
-# made in that folder.
+# NASC_ROOMS_TEST_BASE, NASC_ROOMS_TEST_SIGNER, NASC_ROOMS_TEST_DIR and NASC_ROOMS_TEST_SCHEME are for tests only: another
+# download address; with it, the signer to expect in place of Archerion LLC; a folder to install to, in which case the
+# PATH, the link command and the shortcut are only shown; and, with that folder, a scheme name starting nasc-rooms-test,
+# which is then registered for real in place of nasc-rooms, with the shortcut made in that folder.
 # All of it runs in one script block, so its settings stay out of the session that ran it, and a download cut
 # short runs nothing.
 & {
@@ -50,6 +50,13 @@ $arch = @{ AMD64 = 'x64'; ARM64 = 'x64' }[$machine]
       $want = @(foreach ($line in Get-Content -LiteralPath $sums) { $hash, $file = $line -split '\s+', 2; if ($file -eq $name) { $hash } })
       if ($want.Count -ne 1 -or (Get-FileHash -Algorithm SHA256 -LiteralPath $part).Hash -ne $want[0]) {
         throw "The download does not match the release's SHA256SUMS.txt, so nothing was installed. Try again later, and if it happens again, tell us: https://github.com/archerionlabs/nasc-rooms/issues"
+      }
+      # The checksums come from the same release, so the program must also carry a signature Windows finds valid, by
+      # Archerion LLC as its certificate names it, or by the signer NASC_ROOMS_TEST_SIGNER names in test mode.
+      $signer = if ($env:NASC_ROOMS_TEST_BASE -and $env:NASC_ROOMS_TEST_SIGNER) { $env:NASC_ROOMS_TEST_SIGNER } else { 'CN=Archerion LLC, O=Archerion LLC, L=Wesley Chapel, S=Florida, C=US' }
+      $signed = Get-AuthenticodeSignature -LiteralPath $part
+      if ($signed.Status -ne 'Valid' -or $signed.SignerCertificate.Subject -cne $signer) {
+        throw "The download is not signed by Archerion LLC, so nothing was installed. Try again later, and if it happens again, tell us: https://github.com/archerionlabs/nasc-rooms/issues"
       }
     }
     $done = if (-not (Test-Path -LiteralPath $part)) { 'Kept' } elseif (Test-Path -LiteralPath $exe) { 'Updated' } else { 'Installed' }

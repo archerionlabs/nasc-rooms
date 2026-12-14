@@ -596,6 +596,51 @@ test('NASC_ROOMS_HOME, which holds live chat keys, is readable by its owner only
   });
 });
 
+test('on macOS and Linux every file a join writes with its chat key is readable by its owner only, one that was there already too, and goes back with the mode it had', { skip: process.platform === 'win32' }, async () => {
+  await withServer(async ({ rooms, code, home, dir, start }) => {
+    const keyOf = (name) => [...rooms.get(code).chats.values()].find((c) => c.name === name)?.key;
+    const mode = (file) => statSync(file).mode & 0o777;
+    // The files in NASC_ROOMS_HOME with the key in them: the join record, and Claude Code's room connection.
+    const launched = (key) => readdirSync(join(home, 'launch')).map((f) => join(home, 'launch', f)).filter((f) => {
+      try {
+        return readFileSync(f, 'utf8').includes(key);
+      } catch {
+        return false; // a folder, or a file gone meanwhile
+      }
+    });
+    // Codex, with a config.toml of the folder's own that others may read.
+    const toml = join(dir, '.codex', 'config.toml');
+    mkdirSync(join(dir, '.codex'));
+    writeFileSync(toml, 'model = "mine"\n');
+    chmodSync(toml, 0o644);
+    const cody = start('Cody', 'codex');
+    await until(() => existsSync(join(dir, 'Cody.prompt')));
+    const codexKeyed = [toml, ...launched(keyOf('Cody'))];
+    assert.ok(readFileSync(toml, 'utf8').includes(keyOf('Cody')) && codexKeyed.length === 2, codexKeyed.join());
+    assert.deepEqual(codexKeyed.map(mode), [0o600, 0o600]);
+    writeFileSync(join(dir, 'Cody.stop'), '');
+    assert.equal((await cody.ended).status, 0);
+    assert.deepEqual([readFileSync(toml, 'utf8'), mode(toml)], ['model = "mine"\n', 0o644]);
+    // Claude Code, whose room connection is a file of its own.
+    const kim = start('Kim', 'claude');
+    await until(() => existsSync(join(dir, 'Kim.prompt')));
+    const claudeKeyed = launched(keyOf('Kim'));
+    assert.deepEqual(claudeKeyed.map(mode), [0o600, 0o600], claudeKeyed.join());
+    writeFileSync(join(dir, 'Kim.stop'), '');
+    assert.equal((await kim.ended).status, 0);
+    // The Claude app, with a .mcp.json of the folder's own that its group may write.
+    const mcp = join(dir, '.mcp.json');
+    writeFileSync(mcp, '{}\n');
+    chmodSync(mcp, 0o664);
+    const ann = start('Ann', 'claude', {}, ['--app']);
+    await until(() => keyOf('Ann') && readFileSync(mcp, 'utf8').includes(keyOf('Ann')));
+    assert.equal(mode(mcp), 0o600);
+    ann.stdin.end();
+    assert.equal((await ann.ended).status, 0);
+    assert.deepEqual([readFileSync(mcp, 'utf8'), mode(mcp)], ['{}\n', 0o664]);
+  });
+});
+
 // The join command does not pass NASC_ROOMS_HOME on to the tool, so its default and the hook's must agree.
 test('without NASC_ROOMS_HOME, the join command and the hook both keep their files in ~/.nasc-rooms', () => {
   const profile = mkdtempSync(join(tmpdir(), 'nasc-rooms-profile-'));

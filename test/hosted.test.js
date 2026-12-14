@@ -7,9 +7,10 @@ import { clip, fakeModel, hostedEnv, KEYED_PER_MINUTE, LOOKUPS_PER_MINUTE } from
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-// Counts are sent after an answer and not waited on: they are in once this returns.
+// Counts are sent after an answer and not waited on: they are in once this returns. A person's mark is hashed off the
+// main thread (crypto.subtle), so each turn gives that a few milliseconds.
 const settle = async () => {
-  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5));
 };
 
 // The Worker with its fakes, called directly, from an address of the caller's choosing.
@@ -252,8 +253,10 @@ test('starts are limited per address an hour and a day, and in all per day, and 
   assert.equal(kept.map.get('starts').recent.length, 1);
   clock.at += HOUR;
   assert.equal(await start('203.0.113.1'), 201);
-  assert.equal(kept.alarm, t0 + 27 * HOUR + 24 * HOUR + 1); // set for the oldest start kept
-  clock.at = kept.alarm;
+  // Set for the oldest start kept a day on at the latest. Here the end of a UTC day comes sooner, which ends that day's
+  // count of people (tested below).
+  assert.ok(kept.alarm <= t0 + 27 * HOUR + 24 * HOUR + 1, kept.alarm);
+  clock.at = t0 + 27 * HOUR + 24 * HOUR + 1;
   await env.STARTS.getByName('starts').alarm();
   assert.deepEqual([kept.map.get('starts').recent.map(([who]) => who), kept.alarm], [['203.0.113.1'], t0 + 28 * HOUR + 24 * HOUR + 1]);
   clock.at = kept.alarm;
@@ -449,13 +452,56 @@ test('requests without a seat key count per address before any room object is as
 
 test('requests with a seat key count per address too, in a larger count of their own, so made-up keys cannot wake room objects without end', async () => {
   const { env, send } = setup();
+  env.LOOKUPS.limit = async () => ({ success: true }); // a key that misses takes a lookup too (the next test); here only the keyed count
   const key = 'f'.repeat(32); // a made-up key, in the shape of a real one
   const guesses = Array.from({ length: KEYED_PER_MINUTE + 1 }, () => newCode());
   const seen = [];
   for (const [i, code] of guesses.entries()) seen.push((await send('POST', i % 2 ? '/mcp' : `/api/rooms/${code}/wait`, i % 2 ? { jsonrpc: '2.0', id: 1, method: 'tools/list' } : { key }, '198.51.100.9', i % 2 ? { accept: 'application/json, text/event-stream', 'x-nasc-rooms-chat': `${code}.${key}` } : {})).status);
   assert.deepEqual([new Set(seen.slice(0, -1)), seen.at(-1)], [new Set([403, 404]), 429]);
   assert.equal(env.ROOM.live.has(guesses.at(-1)), false); // no object was woken for the one over the count
-  assert.equal((await send('GET', `/api/rooms/${guesses[0]}`, undefined, '198.51.100.9')).status, 404); // a lookup has its own count
+});
+
+test('a seat key that misses takes a lookup too, so an address out of lookups has its keyed requests refused for a minute without waking any room, and a key that works takes none', async (t) => {
+  frozen(t);
+  const { env, send, post } = setup();
+  const [, { code }] = await post('/api/rooms');
+  const [, lee] = await post(`/api/rooms/${code}/join`, { name: 'Lee' });
+  const key = 'f'.repeat(32); // made up, in the shape of a real one
+  const ip = '198.51.100.9';
+  const mcp = (room, k, method, params, from = ip) => send('POST', '/mcp', { jsonrpc: '2.0', id: 1, method, params }, from, { accept: 'application/json, text/event-stream', 'x-nasc-rooms-chat': `${room}.${k}` });
+  const beat = (from) => send('POST', `/api/rooms/${code}/post`, { key: lee.key, turns: [], beat: true }, from);
+  // Lee's chat behind that address, as many requests as its seat allows in a minute but one: none takes a lookup.
+  for (let i = 0; i < 30; i++) assert.equal((await beat(ip)).status, 200);
+  for (let i = 0; i < 29; i++) assert.equal((await mcp(code, lee.key, 'tools/list', {})).status, 200);
+  // Nor does a leave from a room that exists, key or not: a closing chat's hook and its join command both leave.
+  const [, sam] = await post(`/api/rooms/${code}/join`, { name: 'Sam' });
+  const leaves = [];
+  for (const k of [sam.key, sam.key, key, key]) leaves.push((await send('POST', `/api/rooms/${code}/leave`, { key: k }, ip)).status);
+  assert.deepEqual(leaves, [200, 404, 404, 404]);
+  // A minute of lookups in misses, each answered as before: no such room, again and again until that room's object says
+  // slow down, a key the room does not seat, one sent as plain text, a room tool called with one (answered in words),
+  // and its tool list. The room's mark on a stranger's answer stays inside.
+  const gone = newCode();
+  const misses = [
+    [() => send('POST', `/api/rooms/${newCode()}/wait`, { key }, ip), [404]],
+    [() => send('POST', `/api/rooms/${gone}/wait`, { key }, ip), [404, 429]],
+    [() => send('POST', `/api/rooms/${code}/wait`, { key }, ip), [404]],
+    [() => send('POST', `/api/rooms/${newCode()}/post`, { key }, ip, { 'content-type': 'text/plain' }), [415]],
+    [() => mcp(code, key, 'tools/call', { name: 'room_read', arguments: {} }), [200]],
+    [() => mcp(newCode(), key, 'tools/list', {}), [403]],
+  ];
+  for (let i = 0; i <= LOOKUPS_PER_MINUTE; i++) {
+    const [miss, statuses] = misses[i % misses.length];
+    const res = await miss();
+    assert.ok(statuses.includes(res.status) && !res.headers.has('x-nasc-rooms-stranger'), `miss ${i}: ${res.status}`);
+  }
+  // The last of those found the address out of lookups: now its keyed requests, Lee's own too, wake no room for a minute.
+  const guess = newCode();
+  assert.deepEqual([(await send('POST', `/api/rooms/${guess}/wait`, { key }, ip)).status, env.ROOM.live.has(guess)], [429, false]);
+  assert.deepEqual([(await mcp(code, lee.key, 'tools/list', {})).status, (await beat(ip)).status], [429, 429]);
+  assert.equal((await beat('203.0.113.80')).status, 200); // from another address, the sixtieth of Lee's minute
+  clock.at += MINUTE;
+  assert.equal((await mcp(code, lee.key, 'tools/list', {})).status, 200);
 });
 
 // Room pages following the room, from one address, each with the id and key its feed's hello gave it. Each closes
@@ -598,19 +644,20 @@ test('the day\'s totals count starts by mode, joins by tool, used rooms and how 
   await env.ROOM.getByName(c.code).alarm();
   assert.equal(env.ROOM.stores.get(c.code).map.size, 0);
   await settle();
+  // Every start and join came from one address and browser: one person each.
   assert.deepEqual(day('2027-01-15'), {
     started: 3, 'share:auto': 2, 'share:post': 1, 'wake:everyone': 1, 'wake:people': 1, 'wake:quiet': 1,
     'join:claude-code': 1, 'join:codex': 1, 'join:opencode': 1, 'join:copilot-cli': 1, 'join:devin-cli': 1, 'join:other': 6,
-    used: 2, 'ended:host': 1, 'ended:time-limit': 2,
+    used: 2, 'ended:host': 1, 'ended:time-limit': 2, 'people:start': 1, 'people:join': 1,
   });
   // A name handed to the counter itself that is not one of its own is dropped.
   await env.STARTS.getByName('starts').tally(['__proto__', 'constructor', 'toString', 'evil']);
-  assert.equal(Object.keys(day('2027-01-15')).length, 15);
+  assert.equal(Object.keys(day('2027-01-15')).length, 17);
   // Days are UTC: just past midnight is the next day.
   clock.at = Date.UTC(2027, 0, 16, 0, 0, 1);
   await post('/api/rooms');
   await settle();
-  assert.deepEqual([day('2027-01-16'), day('2027-01-15').started], [{ started: 1, 'share:auto': 1, 'wake:everyone': 1 }, 3]);
+  assert.deepEqual([day('2027-01-16'), day('2027-01-15').started], [{ started: 1, 'share:auto': 1, 'wake:everyone': 1, 'people:start': 1 }, 3]);
 });
 
 test('the day\'s totals count the home page opened by a browser and each Start your AI press by its tool, and nothing else', async (t) => {
@@ -633,7 +680,7 @@ test('the day\'s totals count the home page opened by a browser and each Start y
   // From another site: refused, and not counted.
   assert.equal((await press({ tool: 'claude' }, { 'sec-fetch-site': 'cross-site' })).status, 403);
   await settle();
-  assert.deepEqual(day(), { 'visit:home': 2, 'press:claude': 1, 'press:codex': 2, 'press:opencode': 1, 'press:copilot': 1, 'press:devin': 1, 'press:codex-app': 1, 'press:claude-app': 1 });
+  assert.deepEqual(day(), { 'visit:home': 2, 'press:claude': 1, 'press:codex': 2, 'press:opencode': 1, 'press:copilot': 1, 'press:devin': 1, 'press:codex-app': 1, 'press:claude-app': 1, 'people:home': 1, 'people:press': 1 });
   // Each press and each opening is a lookup by its address, so a minute of them is all an address counts. Past that, a
   // press is refused and the page is still sent, uncounted.
   for (let i = 0; i < LOOKUPS_PER_MINUTE; i++) await press({ tool: 'claude' }, undefined, '192.0.2.60');
@@ -646,6 +693,89 @@ test('the day\'s totals count the home page opened by a browser and each Start y
   await createWorker(FREE).fetch(new Request('https://rooms.example/', { headers: browser }), env, { waitUntil: (p) => kept.push(p) });
   await Promise.all(kept);
   assert.deepEqual([kept.length, day()['visit:home']], [1, 3 + LOOKUPS_PER_MINUTE]);
+});
+
+test('the day\'s totals count different people too: an address and browser once a UTC day in each group, by a mark under a salt that changes each day, with neither kept, and the stats reply holds no mark', async (t) => {
+  frozen(t);
+  const KEY = 'k7'.repeat(20);
+  const { env, send } = setup({ STATS_KEY: KEY, DAILY_ROOMS: '400' });
+  const store = () => env.STARTS.stores.get('starts');
+  const day = (d) => store().map.get(`day:${d}`);
+  const ip = '2001:db8:5:7::44'; // the starts count its /48, so the whole address is kept nowhere
+  const FIREFOX = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0';
+  const EDGE = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0';
+  const browser = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' };
+  // Each thing a person can do that is counted, twice: the home page, a press, a start, a join.
+  const everything = async (ua) => {
+    for (const tool of ['claude', 'codex']) {
+      await send('GET', '/', undefined, ip, { ...browser, 'user-agent': ua });
+      await send('POST', '/api/press', { tool }, ip, { 'sec-fetch-site': 'same-origin', 'user-agent': ua });
+      const { code } = await (await send('POST', '/api/rooms', {}, ip, { 'user-agent': ua })).json();
+      assert.equal((await send('POST', `/api/rooms/${code}/join`, { name: 'Lee', tool: 'Codex' }, ip, { 'user-agent': ua })).status, 201);
+    }
+    await settle();
+  };
+  const people = () => Object.fromEntries(Object.entries(day('2027-01-15')).filter(([k]) => k.startsWith('people:')));
+  await everything(FIREFOX);
+  assert.deepEqual(people(), { 'people:home': 1, 'people:press': 1, 'people:start': 1, 'people:join': 1 });
+  await everything(FIREFOX); // the same person again the same day
+  assert.deepEqual(people(), { 'people:home': 1, 'people:press': 1, 'people:start': 1, 'people:join': 1 });
+  await everything(EDGE); // another browser behind the same address is another person
+  assert.deepEqual(people(), { 'people:home': 2, 'people:press': 2, 'people:start': 2, 'people:join': 2 });
+  // The totals of events are as they always were.
+  assert.deepEqual([day('2027-01-15')['visit:home'], day('2027-01-15')['press:claude'], day('2027-01-15').started, day('2027-01-15')['join:codex']], [6, 3, 6, 6]);
+  // Stored: one key of the day's salt and marks, 12 bytes each, and nowhere the address or either browser's name.
+  const today = store().map.get('people');
+  assert.equal(today.day, '2027-01-15');
+  assert.ok(/^[0-9a-f]{32}$/.test(today.salt) && Object.values(today.seen).flat().every((m) => /^[0-9a-f]{24}$/.test(m)), JSON.stringify(today));
+  assert.deepEqual(Object.values(today.seen).map((marks) => marks.length), [2, 2, 2, 2]);
+  const kept = JSON.stringify([...store().map]);
+  for (const held of [ip, FIREFOX, EDGE, 'Firefox', 'Edg/']) assert.ok(!kept.includes(held), held);
+  // The stats reply has the counts and no mark or salt.
+  const text = await (await send('GET', '/api/stats', undefined, '198.51.100.20', { authorization: `Bearer ${KEY}` })).text();
+  for (const held of [today.salt, ...Object.values(today.seen).flat()]) assert.ok(!text.includes(held), held);
+  assert.equal(JSON.parse(text)[0]['people:home'], 2);
+  // The alarm at the end of the day deletes its salt and marks.
+  assert.equal(store().alarm, Date.UTC(2027, 0, 16));
+  clock.at = Date.UTC(2027, 0, 16);
+  await env.STARTS.getByName('starts').alarm();
+  assert.equal(store().map.has('people'), false);
+  // The next UTC day, a new salt and new marks: the same person is counted again, and is no longer the one before.
+  clock.at = Date.UTC(2027, 0, 16, 0, 0, 1);
+  await send('GET', '/', undefined, ip, { ...browser, 'user-agent': FIREFOX });
+  await settle();
+  const next = store().map.get('people');
+  assert.deepEqual([day('2027-01-16'), next.day, next.seen.home.length], [{ 'visit:home': 1, 'people:home': 1 }, '2027-01-16', 1]);
+  assert.notEqual(next.salt, today.salt);
+  assert.ok(!today.seen.home.includes(next.seen.home[0]));
+});
+
+test('each group counts at most 10,000 people a day, and a count of people that fails fails no start, join, press or page, nor the totals of events', async (t) => {
+  frozen(t);
+  const { env, send, post } = setup();
+  const day = () => env.STARTS.stores.get('starts')?.map.get('day:2027-01-15') ?? {};
+  const browser = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' };
+  // Ten thousand people opened the home page today: one more is not counted as a person, and the visit still is.
+  const starts = env.STARTS.getByName('starts');
+  await starts.tally(['visit:home'], 'first\n');
+  const full = Array.from({ length: 10_000 }, (_, i) => i.toString(16).padStart(24, '0'));
+  starts.people.seen.home = full;
+  await send('GET', '/', undefined, '198.51.100.70', browser);
+  await post('/api/rooms', {}, '198.51.100.70');
+  await settle();
+  assert.deepEqual([day()['visit:home'], day()['people:home'], day()['people:start'], starts.people.seen.home.length], [2, 1, 1, 10_000]);
+  // The hash failing: everything still answers, and only the counts of people are lost.
+  t.mock.method(crypto.subtle, 'digest', async () => {
+    throw new Error('no hash today');
+  });
+  const before = { ...day() };
+  assert.equal((await send('GET', '/', undefined, '198.51.100.71', browser)).status, 200);
+  assert.equal((await send('POST', '/api/press', { tool: 'claude' }, '198.51.100.71', { 'sec-fetch-site': 'same-origin' })).status, 204);
+  const [made, room] = await post('/api/rooms', {}, '198.51.100.71');
+  assert.equal(made, 201);
+  assert.equal((await post(`/api/rooms/${room.code}/join`, { name: 'Lee', tool: 'Codex' }, '198.51.100.71'))[0], 201);
+  await settle();
+  assert.deepEqual(day(), { ...before, 'visit:home': 3, 'press:claude': 1, started: 2, 'share:auto': 2, 'wake:everyone': 2, 'join:codex': 1 });
 });
 
 test('GET /api/stats answers only to the STATS_KEY secret, as a route that does not exist to everyone else, and its reply holds no address, name, code or message', async (t) => {
@@ -668,8 +798,10 @@ test('GET /api/stats answers only to the STATS_KEY secret, as a route that does 
   for (const auth of [undefined, 'Bearer wrong', `Bearer ${KEY}x`, `Bearer ${KEY.slice(1)}`, KEY]) assert.deepEqual(await whole(await ask(own, auth)), unknown, `wrong key, ${auth}`);
   const [status, , text] = await whole(await ask(own, `Bearer ${KEY}`));
   assert.equal(status, 200);
-  assert.deepEqual(JSON.parse(text), [{ day: '2027-01-15', started: 1, 'share:auto': 1, 'wake:everyone': 1, 'join:codex': 1, used: 1, 'ended:host': 1 }]);
-  for (const held of ['203.0.113', '198.51.100', room.code, room.admin, chat.key, 'Robin', 'Quill', 'Pat', 'Vale', 'marmalade', 'hello', KEY]) assert.ok(!text.includes(held), held);
+  assert.deepEqual(JSON.parse(text), [{ day: '2027-01-15', started: 1, 'share:auto': 1, 'wake:everyone': 1, 'join:codex': 1, used: 1, 'ended:host': 1, 'people:start': 1, 'people:join': 1 }]);
+  // Nor the day's salt or a mark of anyone counted.
+  const { salt, seen } = own.env.STARTS.stores.get('starts').map.get('people');
+  for (const held of ['203.0.113', '198.51.100', room.code, room.admin, chat.key, 'Robin', 'Quill', 'Pat', 'Vale', 'marmalade', 'hello', KEY, salt, ...Object.values(seen).flat()]) assert.ok(!text.includes(held), held);
   // Each try counts as a lookup by its address first, so after a minute of them even the right key gets the unknown
   // route's answer from that address, and another address still gets the totals.
   for (let i = 0; i < LOOKUPS_PER_MINUTE; i++) await ask(own, `Bearer guess${i}`, '192.0.2.50');
@@ -704,7 +836,7 @@ test('a counter that fails or never answers fails no start, join or close, and w
   assert.deepEqual(await post(`/api/rooms/${b.code}/close`, { admin: b.admin }), [200, { ok: true }]);
   delete starts.tally;
   await settle();
-  assert.deepEqual(await starts.stats(), [{ day: '2027-01-15', started: 1, 'share:auto': 1, 'wake:everyone': 1 }]);
+  assert.deepEqual(await starts.stats(), [{ day: '2027-01-15', started: 1, 'share:auto': 1, 'wake:everyone': 1, 'people:start': 1 }]);
 });
 
 test('the day\'s totals keep 400 days and drop older ones', async (t) => {

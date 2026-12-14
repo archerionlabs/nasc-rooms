@@ -32,6 +32,9 @@ export class Storage {
     this.writes++;
     this.alarm = at;
   }
+  async getAlarm() {
+    return this.alarm;
+  }
   async deleteAlarm() {
     this.alarm = null;
   }
