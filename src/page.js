@@ -11,11 +11,11 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { HEADERS, ROOM_CODE } from './rooms.js';
 import { COMMAND, envBypass, HOME, LOCAL, originOf, serverOf, TOOLS, TYPED_CODE } from './cli-env.js';
-import { cleanups } from './folder.js';
+import { cleanups, putAllBack } from './folder.js';
 import { NAME } from './preflight.js';
 import { savedRoom } from './room-client.js';
 import { singleProgram } from './runtime.js';
-import { browseFolder, dropTyped, ended, folderProblem, joinArgs, launch, openTerminal, openUrl, recentFolders, toolChoices, typed } from './terminal.js';
+import { alertPerson, browseFolder, dropTyped, ended, folderProblem, joinArgs, launch, openTerminal, openUrl, recentFolders, toolChoices, typed } from './terminal.js';
 
 // In src/page, so the hosted site, which serves public/, never serves them.
 const FILES = {
@@ -101,6 +101,7 @@ const readBody = async (req) => {
 export async function showPage(link, seam, hidden) {
   let host, origin, redirect, picked, browsing, going, waiting, report, tell, finish, idle;
   let alive = 0;
+  let came = false; // whether a tab ever held GET /api/alive
   // Until the join starts, closing this window, Ctrl+C or a kill ends the page with its clean-up: the lock and the file
   // that held the key go. link.js's own SIGHUP listener keeps Node from exiting on that one by itself. After the go
   // these belong to the join.
@@ -117,10 +118,18 @@ export async function showPage(link, seam, hidden) {
     account = userInfo().username;
   } catch {} // an account with no entry of its own types its name
   // A closed tab, or a page no browser ever showed, leaves nothing running: with no window to close, this is how a
-  // program started with none ends. After the go, the join's own end is this program's.
+  // program started with none ends. After the go, the join's own end is this program's. A closed tab is the person's
+  // own doing; a page no browser showed is a failure, which a program with no window shows as it shows a refusal, once
+  // the page has stopped listening.
   const linger = (ms) => {
     clearTimeout(idle);
-    idle = setTimeout(() => going || (console.log('NASC Rooms: the page was closed, so it stopped. Nothing was joined.'), process.exit(0)), ms).unref();
+    idle = setTimeout(async () => {
+      if (going) return;
+      const line = came ? 'NASC Rooms: the page was closed, so it stopped. Nothing was joined.' : 'NASC Rooms: no browser showed its page, so it stopped. Nothing was joined.';
+      console.log(line);
+      if (hidden && !came) stop(), putAllBack(), await alertPerson(line); // the lock goes before the box, so a link meanwhile is not refused
+      process.exit(0);
+    }, ms).unref();
   };
 
   const send = (res, status, body, type = 'application/json; charset=utf-8') =>
@@ -232,6 +241,7 @@ export async function showPage(link, seam, hidden) {
       // Held open for as long as the tab shows the page, with a line every 20 seconds so nothing on the way takes it for idle.
       if (route === 'GET /api/alive') {
         alive++;
+        came = true;
         clearTimeout(idle);
         res.writeHead(200, { ...HEADERS, 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8' }).write('\n');
         const ping = setInterval(() => res.write('\n'), 20_000);
@@ -247,7 +257,7 @@ export async function showPage(link, seam, hidden) {
           installed,
           moveFirst: fromDiskImage(process.execPath) ? MOVE_FIRST : undefined,
           // The tool a link named, which the page only picks for the person, and its name to say.
-          link: link && { code: link.code, host: new URL(link.server).host, room: await roomOf(link), tool: link.tool, toolName: link.tool && (TOOLS[link.tool] ?? `the ${link.tool.startsWith('codex') ? 'Codex' : 'Claude'} desktop app`) },
+          link: link && { code: link.code, host: new URL(link.server).host, room: await roomOf(link), tool: link.tool, toolName: link.tool && (TOOLS[link.tool] ?? `the ${link.tool.startsWith('codex') ? 'Codex' : 'Claude Code'} desktop app`) },
           host: home && new URL(home).host,
           last: link ? undefined : savedRoom()?.[0],
           name: link ? '' : account, // from a link, no name is offered

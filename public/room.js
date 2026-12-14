@@ -7,7 +7,7 @@ const api = (path) => `/api/rooms${path}${token ? `?token=${encodeURIComponent(t
 // footer and when a room ends: a server someone else runs is not ours to advertise on.
 const HOSTED = location.origin === 'https://rooms.archerionlabs.com';
 // The tools a room page's buttons name, by the names NASC Rooms takes in a link (LINK_TOOLS in src/link.js), and their labels.
-const LAUNCH = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', copilot: 'Copilot CLI', devin: 'Devin CLI', 'codex-app': 'The Codex desktop app', 'claude-app': 'The Claude desktop app' };
+const LAUNCH = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', copilot: 'Copilot CLI', devin: 'Devin CLI', 'codex-app': 'The Codex desktop app', 'claude-app': 'The Claude Code desktop app' };
 // A computer, not a phone or tablet: Windows, a Mac or Linux. An iPad says Macintosh, and has a touch screen.
 const desktop = ({ userAgent = '', maxTouchPoints = 0 }) => /Windows|Macintosh|Linux/.test(userAgent) && !/Android|CrOS|iPhone|iPad/.test(userAgent) && !(/Macintosh/.test(userAgent) && maxTouchPoints > 1);
 

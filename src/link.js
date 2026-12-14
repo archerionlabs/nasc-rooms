@@ -14,7 +14,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { isatty, ReadStream } from 'node:tty';
 import { OFFICIAL } from './rooms.js';
-import { COMMAND, HOME, runningIn, TOOLS, TYPED_CODE } from './cli-env.js';
+import { COMMAND, dropMarks, HOME, runningIn, TOOLS, TYPED_CODE } from './cli-env.js';
 import { holdBeat, putAllBack } from './folder.js';
 import { singleProgram } from './runtime.js';
 import { alertPerson, dropTyped, openUrl } from './terminal.js';
@@ -59,33 +59,36 @@ export async function enter() {
 // The page's answer, which page.js leaves in launch/plan-*.json for `open --plan FILE` in a terminal window of its own:
 // the start or join runs there, where its tool can run and its questions be answered, a failure waits for Enter, and
 // the browser is sent to the room once the join is in. The file goes as it is read. Only page.js names such a file: a
-// link is one word that starts with the scheme, so it can neither be --plan nor put words ahead of it.
-async function runPlanFile(file, person) {
+// link is one word that starts with the scheme, so it can neither be --plan nor put words ahead of it. `refuse` is
+// openLink's, so a refusal here waits for Enter, or with no terminal is shown to the person, as any other.
+async function runPlanFile(file, person, refuse) {
   const fold = (p) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
-  if (!/^plan-[0-9a-f]{16}\.json$/.test(basename(file)) || fold(dirname(file)) !== fold(join(HOME, 'launch'))) return console.error(NOT_A_LINK), (process.exitCode = 1);
+  if (!/^plan-[0-9a-f]{16}\.json$/.test(basename(file)) || fold(dirname(file)) !== fold(join(HOME, 'launch'))) return refuse(NOT_A_LINK);
   let plan;
   try {
     plan = JSON.parse(readFileSync(file, 'utf8'));
   } catch {}
   rmSync(file, { force: true });
-  if (!plan) {
-    console.error('NASC Rooms: the answer from the page was not there any more, so nothing was joined. Answer on the page again.');
-    process.exitCode = 1;
-  } else {
-    // Nothing is printed here: the tool may have the window by now. A new room's address holds its admin key, which on
-    // macOS and Linux would show on a command line other accounts can read, so there it is only in the join's own lines.
-    process.exitCode = await runPlan(plan, (room) => process.env.NASC_ROOMS_TABS !== 'off' && (process.platform === 'win32' || !room.includes('#')) && openUrl(room));
-  }
+  if (!plan) return refuse('NASC Rooms: the answer from the page was not there any more, so nothing was joined. Answer on the page again.');
+  // Nothing is printed here: the tool may have the window by now. A new room's address holds its admin key, which on
+  // macOS and Linux would show on a command line other accounts can read, so there it is only in the join's own lines.
+  process.exitCode = await runPlan(plan, (room) => process.env.NASC_ROOMS_TABS !== 'off' && (process.platform === 'win32' || !room.includes('#')) && openUrl(room));
   if (process.exitCode && person) await enter();
 }
 
 // `words` are the command line's own words after open: none of the flags a join takes are read here. `--hidden`, first,
 // is the Windows registered command's own word, before the link: a link cannot put a word ahead of it.
 export async function openLink(words) {
-  const person = process.stdin.isTTY && process.stdout.isTTY && runningIn === undefined;
-  // No terminal to read it in: a link, a menu entry or a shortcut. Never an AI tool's shell, whose refusal stays a line.
-  const hidden = runningIn === undefined && (words[0] === '--hidden' || !process.stdin.isTTY || !process.stdout.isTTY);
-  if (words[0] === '--hidden') words = words.slice(1);
+  // Every launcher's word: a link, a menu entry or a shortcut, which always opens a window of its own, where nothing
+  // joins without the person's clicks on the page. So the names an AI tool sets in its shell are not looked at then: a
+  // browser an AI tool started hands them to every link it opens. They go from what this starts too, or the window's
+  // open --plan and its join would stop the same way.
+  const launched = words[0] === '--hidden';
+  if (launched) (words = words.slice(1)), dropMarks();
+  const ai = launched ? undefined : runningIn;
+  const person = process.stdin.isTTY && process.stdout.isTTY && ai === undefined;
+  // No terminal to read it in. Never an AI tool's shell, whose refusal stays a line.
+  const hidden = launched || (ai === undefined && (!process.stdin.isTTY || !process.stdout.isTTY));
   // What would only be printed for the person also goes in a message box or a notification, and nobody waits for an Enter.
   const refuse = async (line) => {
     console.error(line);
@@ -98,12 +101,13 @@ export async function openLink(words) {
     for (const out of [process.stdout, process.stderr]) out.on('error', () => {});
     process.on('uncaughtException', (e) => refuse(`NASC Rooms stopped because of an error: ${e?.message ?? e}`).finally(() => process.exit(1)));
   }
-  const planned = words[0] === '--plan' && words.length === 2;
+  // Never after the launcher's word, which no launcher sends with it: that would run a plan with the names dropped and no page.
+  const planned = !launched && words[0] === '--plan' && words.length === 2;
   const asked = words.length === 1 ? linkOf(words[0]) : undefined;
   const code = asked?.code;
   if (words.length && !planned && !code && !(words.length === 1 && BARE.test(words[0]))) return refuse(NOT_A_LINK);
-  if (runningIn !== undefined) return refuse(IN_AN_AI);
-  if (planned) return runPlanFile(words[1], person);
+  if (ai !== undefined) return refuse(IN_AN_AI);
+  if (planned) return runPlanFile(words[1], person, refuse);
   // The suite's in place of a browser: the file that gets the page's address. Never read by the built program.
   const seam = !singleProgram && process.env.NASC_ROOMS_TEST_PAGE;
   // The suite's own, since no test may reach the hosted one. Only a run from source reads it, never the built program.

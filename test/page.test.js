@@ -199,7 +199,7 @@ test("from a link, the page shows who is in the room, asked of the program's own
     const named = await look(`${link}/codex`, base);
     assert.deepEqual([named.code, named.tool, named.toolName, named.tools], [code, 'codex', 'Codex', ['codex-app', 'claude-app']]);
     const app = await look(`${link}/claude-app/`, base);
-    assert.deepEqual([app.tool, app.toolName, app.tools.includes('claude-app')], ['claude-app', 'the Claude desktop app', true]);
+    assert.deepEqual([app.tool, app.toolName, app.tools.includes('claude-app')], ['claude-app', 'the Claude Code desktop app', true]);
     rooms.join(code, 'Ann', 'Claude Code');
     rooms.join(code, 'Bo', 'Codex');
     assert.deepEqual((await look(link, base)).room, { people: [{ name: 'Ann', tool: 'Claude Code' }, { name: 'Bo', tool: 'Codex' }], more: 0 });
@@ -327,11 +327,11 @@ test('where no browser can be shown, open says how to do it from a terminal, for
 // is what keeps it running. The suite shortens the waits to 1.5 seconds (NASC_ROOMS_TEST_GRACE).
 const GRACE = { NASC_ROOMS_TEST_GRACE: '1500' };
 test('started with no terminal, open shows its page and says so there, and ends by itself when no tab comes, GRACE after its tab is gone, or by Stop, with nothing joined', async () => {
-  // No tab ever asks: it ends on its own, the lock with it.
+  // No tab ever asks: it ends on its own, the lock with it, and says no browser showed the page.
   const lone = open(undefined, GRACE, { noTerminal: true });
   await lone.page();
   const alone = await lone.ended;
-  assert.deepEqual([alone.status, alone.out.includes('NASC Rooms: the page was closed, so it stopped. Nothing was joined.')], [0, true], alone.out);
+  assert.deepEqual([alone.status, alone.out.includes('NASC Rooms: no browser showed its page, so it stopped. Nothing was joined.')], [0, true], alone.out);
   assert.equal(existsSync(join(lone.home, 'launch', 'open.json')), false);
   for (const [words, noTerminal] of [[['nasc-rooms://open'], true], [['--hidden', 'nasc-rooms://open'], false], [['--hidden'], false]]) {
     const run = open(undefined, GRACE, { words, noTerminal });
@@ -414,27 +414,41 @@ test('on a Mac, a program run from its disk image or a translocated copy asks to
 
 // Linux only, with stand-ins for the system's terminal and its notifications first on the path, and windows allowed
 // (no NASC_ROOMS_TABS=off): what a .desktop entry with no terminal starts.
-test('on Linux, started with no terminal, a refusal is a desktop notification, an AI shell still gets only its line, and the answer goes to x-terminal-emulator -e, running open --plan', { skip: process.platform !== 'linux' }, async () => {
+test('on Linux, started with no terminal, a refusal is a desktop notification, an AI shell still gets only its line, a launcher\'s --hidden reads none of its names, and the answer goes to x-terminal-emulator -e, running open --plan', { skip: process.platform !== 'linux' }, async () => {
   const bin = mkdtempSync(join(tmpdir(), 'nasc-rooms-bin-'));
   const notes = join(bin, 'notify.args');
   const term = join(bin, 'term.args');
   writeFileSync(join(bin, 'notify-send'), `#!/bin/sh\nprintf '%s\\n' "$@" >> '${notes}'\n`, { mode: 0o755 });
-  // The terminal's stand-in notes its words and takes the plan file, as the window's program does, keeping a copy.
-  writeFileSync(join(bin, 'x-terminal-emulator'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${term}'\nfor last; do :; done\nstat -c %a "$last" > '${term}.mode'\ncp "$last" '${term}.plan' && rm -f "$last"\n`, { mode: 0o755 });
+  // The terminal's stand-in notes its words and an AI tool's name it got, and takes the plan file, as the window's program
+  // does, keeping a copy.
+  writeFileSync(join(bin, 'x-terminal-emulator'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${term}'\nprintf '%s' "\${CODEX_THREAD_ID:-none}" > '${term}.mark'\nfor last; do :; done\nstat -c %a "$last" > '${term}.mode'\ncp "$last" '${term}.plan' && rm -f "$last"\n`, { mode: 0o755 });
   const env = { NASC_ROOMS_TABS: '', [pathKey]: `${bin}:/usr/bin:/bin` };
   const bad = await open(undefined, env, { words: ['nasc-rooms://join/ABCD2345EFGH?x'], noTerminal: true }).ended;
   assert.equal(bad.status, 1, bad.out);
   assert.equal(readFileSync(notes, 'utf8'), 'NASC Rooms\nNASC Rooms: this is not a room link NASC Rooms can open, so nothing was joined.\n');
   const ai = await open('nasc-rooms://open', { ...env, CODEX_THREAD_ID: 't1' }, { noTerminal: true }).ended;
   assert.deepEqual([ai.status, ai.out.trim(), readFileSync(notes, 'utf8').split('\n').length], [1, "NASC Rooms: open runs in a window of its own, not in an AI tool's shell, so nothing was joined.", 3]);
+  // The window's open --plan, with no terminal, says its refusals the same way, and so does a page no browser showed.
+  const spare = mkdtempSync(join(tmpdir(), 'nasc-rooms-home-'));
+  for (const [words, more, line] of [
+    [['--plan', join(bin, 'plan-0123456789abcdef.json')], {}, 'NASC Rooms: this is not a room link NASC Rooms can open, so nothing was joined.'],
+    [['--plan', join(spare, 'launch', 'plan-0123456789abcdef.json')], {}, 'NASC Rooms: the answer from the page was not there any more, so nothing was joined. Answer on the page again.'],
+    [['--hidden'], GRACE, 'NASC Rooms: no browser showed its page, so it stopped. Nothing was joined.'],
+  ]) {
+    const { status, out } = await open(undefined, { ...env, ...more }, { words, noTerminal: true, home: spare }).ended;
+    assert.deepEqual([status, out.includes(line), readFileSync(notes, 'utf8').endsWith(`NASC Rooms\n${line}\n`)], [line.includes('no browser') ? 0 : 1, true, true], out);
+  }
   const folder = mkdtempSync(join(tmpdir(), 'nasc-rooms-dir-'));
   const home = mkdtempSync(join(tmpdir(), 'nasc-rooms-home-'));
   writeFileSync(join(home, 'recent.json'), JSON.stringify({ folders: [folder] }));
-  const run = open('nasc-rooms://join/abcd2345efgh', env, { noTerminal: true, home });
+  // As a launcher starts it, with --hidden, from a browser an AI tool started: the name it handed on is not read, and
+  // the window does not get it.
+  const run = open(undefined, { ...env, CODEX_THREAD_ID: 't1' }, { words: ['--hidden', 'nasc-rooms://join/abcd2345efgh'], noTerminal: true, home });
   const { api } = await run.page();
   assert.equal((await api('/api/go', { name: 'Kim', tool: 'claude-app', folder: '0' })).status, 200);
   assert.deepEqual((await api('/api/room')).body, { window: true });
   assert.equal((await run.ended).status, 0);
+  assert.equal(readFileSync(`${term}.mark`, 'utf8'), 'none');
   // NASC_ROOMS_HOME goes in by env, since a terminal may not pass its environment on.
   const [flag, env1, env2, node, script, word, planWord, file] = readFileSync(term, 'utf8').trim().split('\n');
   assert.deepEqual([flag, env1, env2, node, script, word, planWord], ['-e', '/usr/bin/env', `NASC_ROOMS_HOME=${home}`, process.execPath, cli, 'open', '--plan']);

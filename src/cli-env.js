@@ -79,6 +79,8 @@ const AI_MARKS = {
 };
 export const runningIn = Object.keys(AI_MARKS).find((t) => AI_MARKS[t].some((k) => process.env[k]));
 export const runningVar = Object.values(AI_MARKS).flat().find((k) => process.env[k]); // the name that told, for the line that says so
+// Takes them out of this program's environment, so nothing it starts from here on takes itself for an AI's either.
+export const dropMarks = () => Object.values(AI_MARKS).flat().forEach((k) => delete process.env[k]);
 // Bypass the environment turns on for a tool, which reaches the tool as it is: the setting's name, if any.
 export const envBypass = (tool) =>
   (tool === 'copilot' && /^(?!(0|false|no|off)$)./i.test(process.env.COPILOT_ALLOW_ALL ?? '') && 'COPILOT_ALLOW_ALL') ||

@@ -239,7 +239,7 @@ export function removeCodex(dir, mode) {
 // so there the same folder gets the same name.
 export const folderLaunch = (tool, dir) => `${tool}-${createHash('sha1').update(/^(win32|darwin)$/.test(process.platform) ? real(dir).toLowerCase() : real(dir)).digest('hex').slice(0, 12)}`;
 
-// The Claude desktop app's Code tab reads a project's hooks from .claude/settings.local.json and its MCP
+// The Claude Code desktop app's Code tab reads a project's hooks from .claude/settings.local.json and its MCP
 // servers from .mcp.json, as Claude Code does, so a join for it adds to those two files while it runs. Devin
 // CLI reads the same shapes from two local files of its own, so a Devin join does the same there.
 export const folderJoinFiles = (dir, tool = 'claude') =>

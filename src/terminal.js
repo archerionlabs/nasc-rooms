@@ -48,7 +48,7 @@ export function toolChoices() {
   return [
     ...Object.keys(TOOLS).filter(has).map((t) => ({ key: t, tool: t, label: TOOLS[t], args: ['--tool', t], may: may(t) })),
     { key: 'codex-app', tool: 'codex', label: 'The Codex desktop app: you open the chat there', args: ['--tool', 'codex', '--app'], may: [] },
-    { key: 'claude-app', tool: 'claude', label: 'The Claude desktop app: you open the chat in its Code tab', args: ['--tool', 'claude', '--app'], may: [] },
+    { key: 'claude-app', tool: 'claude', label: 'The Claude Code desktop app: you open the chat in its Code tab', args: ['--tool', 'claude', '--app'], may: [] },
   ];
 }
 
@@ -186,8 +186,11 @@ const system32 = (file) => join(process.env.SystemRoot || 'C:\\Windows', 'System
 // console at all, and one started from a program with none gets a window whose input and output are not that window.
 // Each argument reaches the program exactly as given, quotes, spaces, ampersands and percent signs included. Detached,
 // so rundll32 is not ended with this program, as Windows ends a child that is not, before it has started anything.
-const shellStart = (file, args, cwd, env) => {
-  const child = spawn(system32('rundll32.exe'), ['shell32.dll,ShellExec_RunDLL', file, ...args], { cwd, env, stdio: 'ignore', windowsHide: true, detached: true });
+// rundll32 has no window of its own, and ShellExec_RunDLL hands the program it starts rundll32's own show state: started
+// hidden, the program's console window is made hidden too. So only `hide`, for conhost --headless, which shows nothing
+// either way, starts it hidden.
+const shellStart = (file, args, cwd, env, hide = false) => {
+  const child = spawn(system32('rundll32.exe'), ['shell32.dll,ShellExec_RunDLL', file, ...args], { cwd, env, stdio: 'ignore', windowsHide: hide, detached: true });
   child.unref();
   return child;
 };
@@ -231,7 +234,7 @@ export function openTerminal(args, cwd) {
 export function startHidden(exe, args, cwd, env) {
   // This program ends before it: a child not detached would end with it on Windows. Through the shell it is not this
   // program's child at all.
-  const child = process.env.NASC_ROOMS_TABS === 'off' ? spawn(exe, args, { cwd, env, stdio: 'inherit', detached: true }) : shellStart(system32('conhost.exe'), ['--headless', exe, ...args], cwd, env);
+  const child = process.env.NASC_ROOMS_TABS === 'off' ? spawn(exe, args, { cwd, env, stdio: 'inherit', detached: true }) : shellStart(system32('conhost.exe'), ['--headless', exe, ...args], cwd, env, true);
   child.on('error', () => {});
   child.unref();
   return child;

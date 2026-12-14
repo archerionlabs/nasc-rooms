@@ -98,7 +98,7 @@ async function chooseTool({ app, first, others, server, guest }, mine, { cmd, ow
   }
   // Codex's app, and the Claude app's Code tab, read the room connection and hooks from the folder, as their
   // commands can. The other tools get theirs through launch flags or their environment, which an app does not take.
-  if (app && tool !== 'codex' && tool !== 'claude') fail('--app works with the Claude and Codex desktop apps only for now.');
+  if (app && tool !== 'codex' && tool !== 'claude') fail('--app works with the Claude Code and Codex desktop apps only for now.');
   // Whose server the room is on. One that is neither the official one nor this computer is named before
   // anything is joined, and a person at a terminal presses Enter first, once per server, remembered by a mark in
   // `trusted`: a tool that takes the whole screen as it opens would put the line out of sight.

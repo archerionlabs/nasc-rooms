@@ -278,7 +278,7 @@ const USAGE = `nasc-rooms join [CODE] [--server URL | --local] [--name NAME] [--
                                                   names. --local: this computer only
                                                   --guest: for rooms with strangers. Empty folder, room tools only
                                                   --app: for a chat in the Codex desktop app, or with --tool claude
-                                                  in the Claude desktop app's Code tab. Sets this folder up,
+                                                  in the Claude Code desktop app's Code tab. Sets this folder up,
                                                   shows a line to paste into a new chat there, and waits
                                                   --ignore-page: room_read gives your AI only what joined
                                                   chats post and the server's notices, no message typed on

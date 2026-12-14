@@ -780,7 +780,7 @@ test('a join for the Codex desktop app sets the folder up, shows the line to pas
     // The other tools take their room connection as they start, which a desktop app does not.
     const refused = await start('Ann', 'opencode', {}, ['--app']).ended;
     assert.equal(refused.status, 1);
-    assert.match(refused.out, /--app works with the Claude and Codex desktop apps only for now\./);
+    assert.match(refused.out, /--app works with the Claude Code and Codex desktop apps only for now\./);
     // Codex's settings say this folder's hooks wait for trust. Only a person waits for that: a script goes on at once.
     const codexHome = mkdtempSync(join(tmpdir(), 'nasc-rooms-codex-'));
     writeFileSync(join(codexHome, 'config.toml'), `[projects.'${/^(win32|darwin)$/.test(process.platform) ? dir.toLowerCase() : dir}']\ntrust_level = "trusted"\n`);
@@ -828,7 +828,7 @@ const claudeHook = (settings, event, input) => {
   return child;
 };
 
-test('a join for the Claude desktop app: its two files merged and put back byte for byte, its chat alone in the room, other sessions there untouched', async () => {
+test('a join for the Claude Code desktop app: its two files merged and put back byte for byte, its chat alone in the room, other sessions there untouched', async () => {
   await withServer(async ({ rooms, base, home, dir, code, start, chats }) => {
     // Refused before anything is joined or written: with --guest, and from the home folder, whose .claude is Claude Code's own.
     const guest = await start('Gus', 'claude', {}, ['--app', '--guest']).ended;
@@ -924,11 +924,11 @@ test('a join for the Claude desktop app: its two files merged and put back byte 
   });
 });
 
-test('the guided start offers the Claude desktop app beside the Codex one, and runs its join', async () => {
+test('the guided start offers the Claude Code desktop app beside the Codex one, and runs its join', async () => {
   await withServer(async ({ base, home, dir, code, chats }) => {
     const ran = await guided(['2', code, base, '1', '7'], { home, dir, timeout: 60000, endOn: /paste this as its first message/ });
     assert.equal(ran.status, 0, ran.out);
-    assert.ok(ran.out.includes('  5  Devin CLI, opened here in this terminal\n  6  The Codex desktop app: you open the chat there\n  7  The Claude desktop app: you open the chat in its Code tab\n'), ran.out);
+    assert.ok(ran.out.includes('  5  Devin CLI, opened here in this terminal\n  6  The Codex desktop app: you open the chat there\n  7  The Claude Code desktop app: you open the chat in its Code tab\n'), ran.out);
     assert.ok(ran.out.includes(`Running: ${ME} join ${code} --server ${base} --tool claude --app\n`), ran.out);
     assert.doesNotMatch(ran.out, /How much may/); // a chat in an app keeps that app's own settings
     assert.match(ran.out, /open a NEW session in the Code tab of the Claude app, in this folder:/);
@@ -2207,7 +2207,7 @@ test('nasc-rooms open takes nothing, one nasc-rooms://join/CODE link, with one t
   for (const words of [
     [''], [link, '--server', 'http://127.0.0.1:9'], [link, '--', '--settings', 'x'], [link, '--tool', 'codex'], [link, 'again'], ['--tool', 'codex', link],
     // The registered command's word only first, and once; --plan only with one file, and that only a plan page.js left.
-    [link, '--hidden'], ['--hidden', '--hidden', link], ['--hidden', link, 'again'], ['--plan'], ['--plan', link, 'x'], ['--plan', join(dir, 'plan.json')], ['--plan', join(dir, 'launch', 'x.json')], ['--plan', join(dir, 'launch', 'plan-0123456789abcdef.json')],
+    [link, '--hidden'], ['--hidden', '--hidden', link], ['--hidden', link, 'again'], ['--hidden', '--plan', join(dir, 'launch', 'plan-0123456789abcdef.json')], ['--plan'], ['--plan', link, 'x'], ['--plan', join(dir, 'plan.json')], ['--plan', join(dir, 'launch', 'x.json')], ['--plan', join(dir, 'launch', 'plan-0123456789abcdef.json')],
     [`${link}?server=http://127.0.0.1:9`], [`${link}/?x`], [`${link}#x`], ['nasc-rooms://join:80/ABCD2345EFGH'], ['nasc-rooms://me@join/ABCD2345EFGH'],
     ['nasc-rooms://start/ABCD2345EFGH'], ['nasc-rooms://join.example/ABCD2345EFGH'], [`${link}/more`], [`${link}//`], ['nasc-rooms://join/ABCD2345EFG'],
     ['nasc-rooms://join/%41BCD2345EFGH'], ['nasc-rooms://join/АBCD2345EFGH'], ['nasc-rooms://join/KBCD2345EFGH'], [`${link}\x1b[2J`], ['https://join/ABCD2345EFGH'],
@@ -2413,5 +2413,37 @@ test('started with no terminal, open hands the answer to a terminal window of it
     // Read once: the same file again finds nothing, and says so.
     const again = await command(['open', '--plan', plan], { home, dir }).ended;
     assert.deepEqual([again.status, again.out.trim()], [1, 'NASC Rooms: the answer from the page was not there any more, so nothing was joined. Answer on the page again.']);
+  });
+});
+
+test("a launcher's open --hidden reads none of the names an AI tool sets, which a browser it started hands to every link, and its window's open --plan and join do not get them; open without that word still stops", async () => {
+  await withServer(async ({ base, home, dir, code, chats }) => {
+    const other = mkdtempSync(join(tmpdir(), 'nasc-rooms-dir-'));
+    writeFileSync(join(home, 'recent.json'), JSON.stringify({ folders: [other] }));
+    const marks = Object.fromEntries(Object.keys(MARKS).map((k) => [k, '1']));
+    const env = { ...marks, NASC_ROOMS_TEST_OPEN_SERVER: base };
+    const link = `nasc-rooms://join/${code.toLowerCase()}`;
+    const file = join(mkdtempSync(join(tmpdir(), 'nasc-rooms-page-')), 'address');
+    const run = command(['open', '--hidden', link], { home, dir, env: { ...env, NASC_ROOMS_TEST_PAGE: file } });
+    const page = await pageAt(file);
+    assert.equal((await page.api('/api/choices')).body.hidden, true);
+    assert.equal((await page.api('/api/go', { name: 'Kim', tool: 'claude', may: 'usual', folder: '0' })).status, 200);
+    assert.deepEqual((await page.api('/api/room')).body, { window: true });
+    // The join, which stops in an AI tool's shell, ran: the tool is in the room.
+    await until(() => existsSync(join(other, 'Kim.prompt')), 30_000);
+    assert.deepEqual(chats(), ['Kim']);
+    writeFileSync(join(other, 'Kim.stop'), '');
+    const kim = await run.ended;
+    assert.equal(kim.status, 0, kim.out);
+    assert.doesNotMatch(kim.out, /AI tool's shell|AI tool sets in its shell/);
+    // The same names, with no terminal and no launcher's word: a line for the AI, as before.
+    const ai = await command(['open', link], { home, dir, env }).ended;
+    assert.deepEqual([ai.status, ai.out.trim()], [1, "NASC Rooms: open runs in a window of its own, not in an AI tool's shell, so nothing was joined."]);
+    // No launcher sends its word with --plan: a plan an AI wrote itself is not run with the names dropped, nor read.
+    mkdirSync(join(home, 'launch'), { recursive: true });
+    const plan = join(home, 'launch', 'plan-0123456789abcdef.json');
+    writeFileSync(plan, JSON.stringify({ act: 'code', server: base, code, folder: other, args: ['join', code, '--server', base, '--tool', 'claude', '--name', 'Sam'] }));
+    const planted = await command(['open', '--hidden', '--plan', plan], { home, dir, env }).ended;
+    assert.deepEqual([planted.status, planted.out.trim(), existsSync(plan), chats(), existsSync(join(other, 'Sam.prompt'))], [1, NOT_A_LINK, true, [], false]);
   });
 });
