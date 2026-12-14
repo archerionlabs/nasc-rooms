@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// nasc-rooms serve | start | join | undo | check | invite, and with nothing after it the guided start
+// nasc-rooms serve | start | join | undo | check | invite | open (the page, alone or for a room link), and with nothing after it the guided start
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { join } from 'node:path';
 import { POWERSHELL, recordFile, SWEEP_MS } from '../hook/hook.mjs';
@@ -10,13 +10,14 @@ import { invitation, LOOPBACK, OFFICIAL } from './rooms.js';
 import { singleProgram } from './runtime.js';
 import {
   fail, HOME, HOOK, slash, COMMAND, TOOLS, DEFAULT_PORT, LOCAL, TYPED_CODE, DEFAULT_SERVER, TESTED, CLAUDE_MIN,
-  older, runningIn, onPath, version, serverOf,
+  older, runningIn, onPath, version, serverOf, cliArgs,
 } from './cli-env.js';
 import { cleanups, putAllBack, writeJson, installHook, undo } from './folder.js';
-import { askLine, stopTool, run, openUrl, guide, LINK_MAX, showJoin, desktopSession } from './terminal.js';
+import { askLine, stopTool, run, openUrl, guide, LINK_MAX, showJoin, desktopSession, startHidden } from './terminal.js';
 import { setupTool, firstPrompt } from './tools.js';
 import { leave, leaveRoom, readRecent, savedRoom, knownRooms, joinServer, rememberJoin, wireChat, watchRoom } from './room-client.js';
 import { preflight } from './preflight.js';
+import { enter, openLink } from './link.js';
 import { VERSION } from './version.js';
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -112,6 +113,9 @@ async function joinRoom(code, saved) {
   cleanups.push(() => rmSync(record, { force: true })); // a tool that never took it
 
   const page = showJoin(options, reply, setup.notes, timed);
+  // Run from nasc-rooms open's page, which waits for the room to send its tab to. With the callback, a page program gone
+  // by now does not end this join; letting the channel go lets this command end when its tool does.
+  process.send?.({ room: reply.room, admin: reply.admin }, () => process.connected && process.disconnect());
   const closing = () => leaveRoom(joined);
   if (options.app) await desktopSession(options, reply, { prompt, record, page, closing });
   else await run(options.tool, setup.argsFor(prompt), setup.cwd, closing);
@@ -158,6 +162,35 @@ async function invite(email = own.includes('--email')) {
   const link = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   const opened = process.stdout.isTTY && runningIn === undefined && link.length < LINK_MAX && openUrl(link);
   console.log(opened ? '\nNASC Rooms asked your email app to open a new message with this written. Add who it goes to and send it yourself.' : '\nNo email app was opened. Copy the lines above into a message yourself.');
+}
+
+// nasc-rooms install, and the program from the release opened with no words by a double-click, which Windows gives a
+// console window of its own titled with the program's own path (`clicked`; from a terminal the title is the terminal's):
+// installs this program for this account by install.ps1's own steps, run from the copy this program carries, with this
+// file in place of the download, so the two cannot drift. Run again, it updates or repairs. After a double-click it then
+// starts the installed program's page with no console window, as the Start Menu entry does, hands it what the installer
+// said, and this window closes.
+async function install(clicked) {
+  if (process.platform !== 'win32') fail(`${COMMAND} install is for Windows. On a Mac or Linux, run: curl -fsSL ${OFFICIAL}/install.sh | sh`);
+  // From source, only the suite's stand-in is installed: an npm install updates with npm.
+  const from = singleProgram ? process.execPath : process.env.NASC_ROOMS_TEST_FROM;
+  if (!from) fail(`${COMMAND} install installs the NASC Rooms program from the release. This one runs with npm, which updates it: npm.cmd i -g nasc-rooms`);
+  // PowerShell 7's module path would lead Windows PowerShell to modules it cannot load (see check).
+  const env = { ...process.env, PSModulePath: undefined, NASC_ROOMS_FROM: from, NASC_ROOMS_INSTALLER: readFileSync(new URL('../public/install.ps1', import.meta.url), 'utf8') };
+  if (singleProgram) for (const k of Object.keys(env)) if (k.startsWith('NASC_ROOMS_TEST_')) delete env[k];
+  const r = spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'iex $env:NASC_ROOMS_INSTALLER'], { env, encoding: 'utf8', windowsHide: true });
+  console.log(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim());
+  if (r.status !== 0) {
+    if (r.error) console.error(`NASC Rooms could not run Windows PowerShell, which installs it, so nothing was installed: ${r.error.message}`);
+    process.exitCode = 1;
+    if (clicked) await enter();
+    return;
+  }
+  if (!clicked) return;
+  const dir = env.NASC_ROOMS_TEST_DIR || join(process.env.LOCALAPPDATA, 'Programs', 'NASC Rooms');
+  const [exe, words] = singleProgram ? [join(dir, 'nasc-rooms.exe'), []] : [process.execPath, cliArgs]; // from source, this same program
+  startHidden(exe, [...words, 'open', '--hidden'], dir, { ...process.env, NASC_ROOMS_INSTALLED: r.stdout });
+  console.log('NASC Rooms: its page opens in your browser now, and this window closes.');
 }
 
 // nasc-rooms check: which of the tools are on this computer, each one's version next to the one the
@@ -237,7 +270,7 @@ function check() {
   if (!found) process.exitCode = 1;
 }
 
-const USAGE = `nasc-rooms join [CODE] [--server URL | --local] [--name NAME] [--tool claude|codex|opencode|copilot|devin] [--guest] [--app]
+const USAGE = `nasc-rooms join [CODE] [--server URL | --local] [--name NAME] [--tool claude|codex|opencode|copilot|devin] [--guest] [--app] [--ignore-page]
                                                   join the room and open your AI tool in this folder, already in it
                                                   with no CODE: the room nasc-rooms start started last on this machine
                                                   with a CODE and no --server, and for start: the official hosted
@@ -247,6 +280,9 @@ const USAGE = `nasc-rooms join [CODE] [--server URL | --local] [--name NAME] [--
                                                   --app: for a chat in the Codex desktop app, or with --tool claude
                                                   in the Claude desktop app's Code tab. Sets this folder up,
                                                   shows a line to paste into a new chat there, and waits
+                                                  --ignore-page: room_read gives your AI only what joined
+                                                  chats post and the server's notices, no message typed on
+                                                  the room page, where anyone with the code can type any name
                                                   Your tool's own flags after --, bypass among them, pass
                                                   through with a warning
 nasc-rooms start [same options] [--wake everyone|people|quiet] [--post]
@@ -268,6 +304,10 @@ nasc-rooms invite [--email]                       show an invitation to the room
                                                   send to someone. --email: open your email app with it written
 nasc-rooms check                                  say which AI tools on this computer NASC Rooms can open, each one's
                                                   version, and what it does in a room. Starts no chat
+nasc-rooms open                                   ask what nasc-rooms alone asks on a page in your browser, shown by
+                                                  this computer only, then run the start or join here
+nasc-rooms install                                on Windows: install this program for your account, as the installer
+                                                  does, with nasc-rooms:// links and a Start Menu entry. Again: update
 nasc-rooms --version                              say which NASC Rooms this is
 nasc-rooms start asks first when a room from this computer is still open: add a tool to it, or start a new one. --new skips that.
 --tool takes several with commas, for example --tool claude,codex: the first opens here, each other in a new terminal.
@@ -286,10 +326,15 @@ else if (cmd === 'join') {
       ? `${stray} is not where a room code goes. Put the code right after join, as in: ${COMMAND} join ${stray} --tool claude`
       : `Not a room code: ${stray}. A room code is 12 letters and numbers, typed with no spaces, as in: ${COMMAND} join ABCD2345EFGH`,
   );
-} else if (cmd === 'undo') await undo(HOME, flag('dir'), own.includes('--all'), readRecent, leave);
+} else if (cmd === 'open') await openLink(rest); // the words as they came, read by none of the flag parsing above
+else if (cmd === 'undo') await undo(HOME, flag('dir'), own.includes('--all'), readRecent, leave);
 else if (cmd === 'check') check();
 else if (cmd === 'invite') await invite();
+else if (cmd === 'install') await install(false);
 else if (cmd === '--version' || cmd === '-v') console.log(VERSION);
+// Only the program from the release: from source, node's own console can carry node's path as its title (the suite's
+// does), so there only the suite's NASC_ROOMS_TEST_CLICKED asks for it.
+else if (!cmd && process.platform === 'win32' && runningIn === undefined && (singleProgram || process.env.NASC_ROOMS_TEST_CLICKED) && process.title.toLowerCase() === process.execPath.toLowerCase()) await install(true);
 else if (!cmd && process.stdin.isTTY && process.stdout.isTTY && runningIn === undefined) await guide({ check, invite, usage: USAGE });
 else {
   console.log(USAGE);

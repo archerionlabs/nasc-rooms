@@ -1,15 +1,17 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { emitKeypressEvents } from 'node:readline';
 import { createInterface } from 'node:readline/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { noProjectFolder, POWERSHELL } from '../hook/hook.mjs';
 import { OFFICIAL } from './rooms.js';
-import { COMMAND, cliArgs, onPath, has, serverOf, TOOLS, TYPED_CODE } from './cli-env.js';
+import { COMMAND, cliArgs, HOME, onPath, has, serverOf, TOOLS, TYPED_CODE } from './cli-env.js';
 import { WINDOWS_FOLDER_WINDOW } from './windows-folder.js';
 import { post, readRecent, savedRoom, WAKES } from './room-client.js';
-import { putAllBack, codexTrusts } from './folder.js';
+import { cleanups, putAllBack, codexTrusts } from './folder.js';
 
 // One line typed by a person at a terminal. Ctrl+C there stops the command, and what was written is put back.
 export const askLine = async (question) => {
@@ -20,9 +22,56 @@ export const askLine = async (question) => {
   return answer;
 };
 
+// Keys pressed before a question showed, such as typing meant for the browser, are no answer to it; a console gives them up only in raw mode.
+export async function dropTyped(stdin) {
+  const drop = () => {};
+  stdin.setRawMode?.(true);
+  stdin.on('data', drop).resume();
+  await sleep(200);
+  stdin.off('data', drop).pause();
+  stdin.setRawMode?.(false);
+}
+
 // Each tool's own flag for running with nothing asked, from its help.
-// The guided start passes it after -- when the person picks that.
+// The guided start and the page pass it after -- when the person picks that.
 const NO_ASKING = { claude: '--dangerously-skip-permissions', codex: '--dangerously-bypass-approvals-and-sandbox', opencode: '--auto', copilot: '--allow-all', devin: '--permission-mode=dangerous' };
+
+// The tools a person can pick, for the guided start and the page: each one found on this computer, then the two desktop
+// apps. `may` is how much it may do unasked, by the same flags a person can type, so nothing lifts a check the join
+// makes; the first row is the join as it always was. A chat in a desktop app is opened there, with that app's own settings.
+export function toolChoices() {
+  const may = (t) => [
+    { key: 'usual', label: 'The usual: it asks you first, as its own settings say or more often', args: [] },
+    ...(t === 'claude' ? [{ key: 'guest', label: "Room only: an empty folder, no tools but the room's (for strangers)", args: ['--guest'] }] : []), // Claude Code only for now
+    { key: 'unasked', label: 'No asking: it runs anything unasked. Only with people you trust', args: ['--', NO_ASKING[t]] },
+  ];
+  return [
+    ...Object.keys(TOOLS).filter(has).map((t) => ({ key: t, tool: t, label: TOOLS[t], args: ['--tool', t], may: may(t) })),
+    { key: 'codex-app', tool: 'codex', label: 'The Codex desktop app: you open the chat there', args: ['--tool', 'codex', '--app'], may: [] },
+    { key: 'claude-app', tool: 'claude', label: 'The Claude desktop app: you open the chat in its Code tab', args: ['--tool', 'claude', '--app'], may: [] },
+  ];
+}
+
+// The start or join a person chose. --new: they chose a new room already. `may` comes last, since it can end with -- and the tool's own flag.
+export const joinArgs = ({ act, room, tool, name, may, ignorePage }) =>
+  [act === 'start' ? 'start' : 'join', ...room, ...tool, ...(name ? ['--name', name] : []), ...(act === 'start' ? ['--new'] : []), ...(ignorePage ? ['--ignore-page'] : []), ...may];
+
+// Runs it as a child in this console, in the folder chosen, so every check in it still applies. This process stops
+// reading the keyboard for good first: a read still pending here takes keys meant for the AI tool, which then looks
+// frozen. Ctrl+C belongs to the join and its tool from here on. `ipc`: a channel the join reports its room on.
+// The words as a person types them: a name with a space in it stays one word.
+export const typed = (args) => args.map((a) => (/^[\w./:=@-]+$/.test(a) ? a : `"${a}"`)).join(' ');
+export function launch(args, folder, ipc = false) {
+  process.stdin.destroy();
+  process.on('SIGINT', () => {});
+  const here = folder === process.cwd();
+  console.log(`\nRunning${here ? '' : ` in ${folder}`}: ${COMMAND} ${typed(args)}\nNext time you can type that yourself${here ? '' : ', from that folder'}.`);
+  if (args[0] === 'start') console.log(`To bring a second AI tool into this room, open another terminal window and type ${COMMAND} again.`);
+  console.log('');
+  return spawn(process.execPath, [...cliArgs, ...args], { cwd: folder, stdio: ['inherit', 'inherit', 'inherit', ...(ipc ? ['ipc'] : [])] });
+}
+// A child's exit code, and 1 when it could not start. 'exit', not 'close', which waits for the page's channel too.
+export const ended = (child) => new Promise((done) => child.on('exit', (c) => done(c ?? 1)).on('error', () => done(1)));
 
 // Starts an AI tool in this terminal and returns when the person closes it.
 // The tools are .cmd files on Windows. Those only start through the shell, which quotes nothing for
@@ -58,10 +107,11 @@ export function run(bin, args, cwd, closing) {
 
 // The folder a person picks in the system's own folder window, or null when they cancel or the system has
 // no such window to show. The picking is theirs, on their own computer: nothing a room or a web page says
-// reaches it. Each system's own program is run by its full path, with no shell.
+// reaches it. Each system's own program is run by its full path, with no shell, and not waited on, so the page
+// nasc-rooms open shows keeps answering; the window goes when this program ends.
 // shortcut: not covered by the suite, which must open no window; the Windows one was opened, used and read
 // back by hand, and a person's first use of Browse is the check on Mac and Linux.
-function browseFolder() {
+export function browseFolder() {
   const title = 'NASC Rooms: pick the folder your AI should work in';
   const [bin, args] =
     process.platform === 'win32'
@@ -73,10 +123,15 @@ function browseFolder() {
       : process.platform === 'darwin'
         ? ['/usr/bin/osascript', ['-e', `POSIX path of (choose folder with prompt "${title}")`]]
         : [onPath('zenity'), ['--file-selection', '--directory', `--title=${title}`]];
-  if (!bin) return null;
-  const r = spawnSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-  const picked = String(r.stdout ?? '').trim();
-  return r.status === 0 && picked ? picked : null;
+  if (!bin) return Promise.resolve(null);
+  return new Promise((done) => {
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    cleanups.push(() => child.kill()); // does nothing once it has ended
+    let picked = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => (picked += d));
+    child.on('error', () => done(null));
+    child.on('close', (status) => done(status === 0 && picked.trim() ? picked.trim() : null));
+  });
 }
 
 // The room a join landed in, as a card for a person at a terminal: a mark, a box of facts, and the lines
@@ -104,7 +159,7 @@ function card({ beta, rows, under }) {
 }
 
 // Opens another terminal on this computer that runs this command again, in a folder: a new tab in
-// Windows Terminal when this is one, else a new console window. Full paths, and no shell of its own.
+// Windows Terminal when this is one, else a console window of its own (`openTerminal`). Full paths.
 // shortcut: Windows only, other systems get the line to type; add them when one is run live.
 // The suite sets NASC_ROOMS_TABS=off, since it must open no window.
 function openTab(args, dir) {
@@ -119,16 +174,96 @@ function openTab(args, dir) {
       stdio: 'ignore', windowsHide: true, timeout: 15_000
     }).status === 0
   ) return true;
-  // Node itself, in a console window of its own, which a detached child gets on Windows. No command shell
-  // reads the folder or the address, so an ampersand, caret or percent sign in one is only a character.
-  try {
-    const child = spawn(argv[0], argv.slice(1), { cwd: dir, detached: true, stdio: 'ignore', windowsHide: false });
-    child.on('error', () => {});
+  // This program in a console window of its own. No command shell reads the folder or the address, so an ampersand,
+  // caret or percent sign in one is only a character.
+  return Boolean(openTerminal(args, dir));
+}
+
+// Windows' own programs, by their full paths.
+const system32 = (file) => join(process.env.SystemRoot || 'C:\\Windows', 'System32', file);
+// Starts a Windows program as a double-click does, through the shell, by rundll32: on Windows 11 here the one way found
+// to give it a console window of its own which is also its input and output. A child node starts detached gets no
+// console at all, and one started from a program with none gets a window whose input and output are not that window.
+// Each argument reaches the program exactly as given, quotes, spaces, ampersands and percent signs included. Detached,
+// so rundll32 is not ended with this program, as Windows ends a child that is not, before it has started anything.
+const shellStart = (file, args, cwd, env) => {
+  const child = spawn(system32('rundll32.exe'), ['shell32.dll,ShellExec_RunDLL', file, ...args], { cwd, env, stdio: 'ignore', windowsHide: true, detached: true });
+  child.unref();
+  return child;
+};
+// A word for sh, in single quotes, so nothing in it is read by the shell.
+const shWord = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+// The .command file a Mac's Terminal runs for openTerminal: it removes itself, takes the NASC_ROOMS_HOME this program
+// has (Terminal starts a shell with its own environment, in the home folder), goes to the folder and runs the words,
+// every one quoted.
+export const commandFile = (argv, cwd, home) =>
+  `#!/bin/sh\nrm -f "$0"\n${home ? `export NASC_ROOMS_HOME=${shWord(home)}\n` : ''}cd ${shWord(cwd)} && exec ${argv.map(shWord).join(' ')}\n`;
+// This program, run again with `args` in a terminal window of its own, in `cwd`: on Windows a console window (shellStart),
+// on Linux the system's terminal, x-terminal-emulator, and on macOS Terminal, given a .command file only this account
+// can read and run, by /usr/bin/open (which needs no permission to control Terminal, as a script telling it would). The
+// child, or undefined where no terminal can be opened. The suite (NASC_ROOMS_TABS=off) runs it as a plain child instead,
+// in no window. Not waited on.
+// shortcut: Linux and macOS not run live yet, only Windows; Linux with no x-terminal-emulator (as on Fedora) gets the
+// line to type. Add others when one is run.
+export function openTerminal(args, cwd) {
+  const argv = [process.execPath, ...cliArgs, ...args];
+  let child;
+  if (process.env.NASC_ROOMS_TABS === 'off') child = spawn(argv[0], argv.slice(1), { cwd, stdio: 'inherit' });
+  else if (process.platform === 'win32') child = shellStart(argv[0], argv.slice(1), cwd);
+  else if (process.platform === 'darwin') {
+    const file = join(HOME, 'launch', `run-${randomBytes(8).toString('hex')}.command`);
+    writeFileSync(file, commandFile(argv, cwd, process.env.NASC_ROOMS_HOME && HOME), { mode: 0o700, flag: 'wx' });
+    child = spawn('/usr/bin/open', ['-a', 'Terminal', file], { stdio: 'ignore' });
+  } else {
+    const term = onPath('x-terminal-emulator');
+    if (!term) return undefined;
+    // Debian's rule: -e, then the program and its words. A terminal that runs it from a server of its own may not pass
+    // this environment on, so NASC_ROOMS_HOME, where the window looks for the file, goes in by env.
+    const home = process.env.NASC_ROOMS_HOME ? ['/usr/bin/env', `NASC_ROOMS_HOME=${HOME}`] : [];
+    child = spawn(term, ['-e', ...home, ...argv], { cwd, stdio: 'ignore', detached: true });
     child.unref();
-    return child.pid !== undefined;
-  } catch {
-    return false;
   }
+  child.on('error', () => {});
+  return child;
+}
+// A Windows program with no console window at all: conhost.exe, Windows' console host, in its headless mode, which is how
+// a nasc-rooms:// link and the Start Menu entry start this one. The suite runs the program itself in its place.
+export function startHidden(exe, args, cwd, env) {
+  // This program ends before it: a child not detached would end with it on Windows. Through the shell it is not this
+  // program's child at all.
+  const child = process.env.NASC_ROOMS_TABS === 'off' ? spawn(exe, args, { cwd, env, stdio: 'inherit', detached: true }) : shellStart(system32('conhost.exe'), ['--headless', exe, ...args], cwd, env);
+  child.on('error', () => {});
+  child.unref();
+  return child;
+}
+
+// A small page of its own that says one line, as text.
+export const messagePage = (text) =>
+  `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>NASC Rooms</title><h1>NASC Rooms</h1><p>${text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)}</p>\n`;
+// Says a line to a person who has no terminal to read it in and no page to read it on: a plain message box on Windows,
+// a desktop notification through notify-send on Linux where there is one, and elsewhere, as on macOS, where the app
+// that starts this program shows nothing it prints, a small page in the browser, from a file in NASC_ROOMS_HOME/launch
+// that the next such line replaces. The text goes to PowerShell encoded, so no quote in it is read by anything on the
+// way. Resolves once it is shown, on Windows once it is closed. The suite opens no window: there the line goes only
+// where it was printed.
+export function alertPerson(text) {
+  if (process.env.NASC_ROOMS_TABS === 'off') return Promise.resolve();
+  let child;
+  if (process.platform === 'win32') {
+    const quoted = `'${text.replace(/['\u2018\u2019\u201a\u201b]/g, '$&$&')}'`; // PowerShell reads the curly ones as quotes too
+    const script = `Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show(${quoted}, 'NASC Rooms', 'OK', 'Information', 'Button1', 'DefaultDesktopOnly')`;
+    child = spawn(POWERSHELL, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: 'ignore', windowsHide: true });
+  } else if (process.platform === 'linux' && onPath('notify-send')) child = spawn(onPath('notify-send'), ['NASC Rooms', text], { stdio: 'ignore' });
+  else {
+    try {
+      const file = join(HOME, 'launch', 'message.html');
+      mkdirSync(join(HOME, 'launch'), { recursive: true, mode: 0o700 });
+      writeFileSync(file, messagePage(text), { mode: 0o600 });
+      openUrl(file);
+    } catch {} // nothing more can be shown
+    return Promise.resolve();
+  }
+  return new Promise((done) => child.on('exit', done).on('error', done));
 }
 
 // Hands a link to this computer, which opens the app registered for it. No shell: the link is one argument.
@@ -150,9 +285,9 @@ export function openUrl(url) {
 // While Codex does not trust the folder's hooks (`trust` false), the chat is not opened yet: the view says to
 // trust them, looks at Codex's settings every two seconds, and opens the chat (`open`) once they are, or once
 // it can no longer tell, which then shows both steps. A chat in the Claude app (`claude`) has no hooks to trust there.
-function liveView({ room, key: seatKey, server, dir, prompt, record, opened, trust, open, page, claude, posting, news }) {
+function liveView({ room, key: seatKey, server, dir, prompt, record, opened, trust, open, page, claude, posting, news, ignorePage }) {
   const clean = (s) => String(s).replace(/\p{Cc}/gu, '').slice(0, 60);
-  const again = `${COMMAND} join ${room}${server === OFFICIAL ? '' : ` --server ${server}`}`;
+  const again = `${COMMAND} join ${room}${server === OFFICIAL ? '' : ` --server ${server}`}${ignorePage ? ' --ignore-page' : ''}`;
   let last;
   let note = '';
   let stopped = false;
@@ -244,7 +379,7 @@ function liveView({ room, key: seatKey, server, dir, prompt, record, opened, tru
     if (String(d).replace(/[\r\n]/g, '').length > 1) return;
     for (const k of String(d)) {
       if (k === '\x03') return stopTool(); // the keyboard is read a key at a time here, so Ctrl+C arrives as a key
-      if (k === 'a') note = openTab(['join', room, '--server', server], dir) ? '  A new terminal opened to add a tool.' : `  To add a tool, open another terminal in this folder and type: ${again}`;
+      if (k === 'a') note = openTab(['join', room, '--server', server, ...(ignorePage ? ['--ignore-page'] : [])], dir) ? '  A new terminal opened to add a tool.' : `  To add a tool, open another terminal in this folder and type: ${again}`;
       if (k === 'm') message = !message;
     }
     draw();
@@ -299,13 +434,21 @@ const isFolder = (p) => {
   }
 };
 
+// Folders of earlier joins that a join may still use, other than this one.
+export const recentFolders = () => readRecent().filter((f) => isAbsolute(f) && isFolder(f) && !noProjectFolder(f) && resolve(f) !== process.cwd());
+// What is wrong with a folder a person typed or picked, or null when a join may use it.
+export const folderProblem = (p) =>
+  !isAbsolute(p) || !isFolder(p)
+    ? 'That is not the full path of a folder on this computer.'
+    : noProjectFolder(p) ? 'Pick a project folder, not your home folder, one above it or the top of a drive.' : null;
+
 // A folder path as a person typed it: one copied with its quotes, or one that starts with ~, is taken as meant.
 const typedPath = (typed) => typed?.replace(/^(["'])(.*)\1$/, '$2').replace(/^~(?=$|[\\/])/, homedir());
 
 // nasc-rooms with nothing after it, typed by a person at a keyboard: a few questions, then the same start or
 // join the commands give, run as a child, so every check in them still applies. The person picks the
 // folder here, in the terminal: this one, one they joined from before, or a path they type. An AI's
-// shell, a script or a pipe gets the list of commands.
+// shell, a script or a pipe gets the list of commands. nasc-rooms open asks the same on a page (page.js).
 export async function guide({ check, invite, usage }) {
   const { stdin, stdout } = process;
   // A real terminal gives single keys, so the lists take arrows. Anything else, a terminal that cannot
@@ -388,9 +531,8 @@ export async function guide({ check, invite, usage }) {
   const last = savedRoom()?.[0];
   const acts = ['start', ...(last ? ['last', 'invite'] : []), 'code', 'check', 'usage'];
   const here = process.cwd();
-  // Folders of earlier joins are offered.
-  const before = readRecent().filter((f) => isAbsolute(f) && isFolder(f) && !noProjectFolder(f) && resolve(f) !== here);
-  const found = Object.keys(TOOLS).filter(has);
+  const before = recentFolders(); // offered after this one
+  const tools = toolChoices();
   let act, room, folder, tool, may;
   // Four steps: what to do, where, with which tool, and how much it may do unasked. Esc at a step goes
   // back to the one before.
@@ -432,69 +574,54 @@ export async function guide({ check, invite, usage }) {
       }
       step = 1;
     } else if (step === 1) {
-      // The folder the AI will work in.
-      const n = await pick('Which folder should your AI work in?', [`This one: ${here}`, ...before, "Browse: pick one in this computer's own folder window", 'Another one: type its full path']);
+      const offered = [here, ...before];
+      const n = await pick('Which folder should your AI work in?', [...offered.map((f) => (f === here ? `This one: ${here}` : f)), "Browse: pick one in this computer's own folder window", 'Another one: type its full path']);
       if (n === null) return quit();
       if (n === BACK) {
         step = 0;
         continue;
       }
       folder = undefined;
-      if (n <= before.length) folder = n ? before[n - 1] : here;
+      if (n < offered.length) folder = offered[n];
       else {
         // The computer's own folder window, opened by a program of the system by its full path. It comes
         // back with nothing when the person cancels or no such window can be shown: then they pick again.
-        const typed = n === before.length + 1 ? (browseFolder() ?? (console.log('No folder was picked.'), '')) : typedPath(await ask('Full path of the folder: '));
+        const browse = n === offered.length;
+        const typed = browse ? ((await browseFolder()) ?? (console.log('No folder was picked.'), '')) : typedPath(await ask('Full path of the folder: '));
         if (typed == null) return quit();
-        if (!typed && n === before.length + 1) continue;
-        if (!isAbsolute(typed) || !isFolder(typed)) console.log('That is not the full path of a folder on this computer.');
-        else if (noProjectFolder(typed)) console.log('Pick a project folder, not your home folder, one above it or the top of a drive.');
+        if (!typed && browse) continue;
+        const problem = folderProblem(typed);
+        if (problem) console.log(problem);
         else folder = resolve(typed);
       }
       if (folder) step = 2;
     } else if (step === 2) {
-      const apps = [['codex', 'The Codex desktop app: you open the chat there'], ['claude', 'The Claude desktop app: you open the chat in its Code tab']];
-      const n = await pick('Which AI tool?', [...found.map((t) => `${TOOLS[t]}, opened here in this terminal`), ...apps.map(([, label]) => label)]);
+      const n = await pick('Which AI tool?', tools.map((c) => (c.may.length ? `${c.label}, opened here in this terminal` : c.label)));
       if (n === null) return quit();
       if (n === BACK) {
         step = 1;
         continue;
       }
-      tool = found[n] ? ['--tool', found[n]] : ['--tool', apps[n - found.length][0], '--app'];
+      tool = tools[n];
       may = [];
-      step = found[n] ? 3 : 4; // a chat in a desktop app is opened there, with that app's own settings
+      step = tool.may.length ? 3 : 4; // a chat in a desktop app has no such question here
     } else {
-      // The same flags a person can type: nothing here lifts a check the join makes. The first row is
-      // the join as it always was, so Enter alone changes nothing.
-      const t = tool[1];
-      const guest = t === 'claude'; // guest mode works with Claude Code only for now
-      const n = await pick(`How much may ${TOOLS[t]} do without asking you?`, [
-        'The usual: it asks you first, as its own settings say or more often',
-        ...(guest ? ["Room only: an empty folder, no tools but the room's (for strangers)"] : []),
-        'No asking: it runs anything unasked. Only with people you trust',
-      ]);
+      // Enter alone takes the first row, which changes nothing.
+      const n = await pick(`How much may ${TOOLS[tool.tool]} do without asking you?`, tool.may.map((r) => r.label));
       if (n === null) return quit();
       if (n === BACK) {
         step = 2;
         continue;
       }
-      may = [[], ...(guest ? [['--guest']] : []), ['--', NO_ASKING[t]]][n];
+      may = tool.may[n].args;
       step = 4;
     }
   }
-  const args = [act === 'start' ? 'start' : 'join', ...room, ...tool, ...(act === 'start' ? ['--new'] : []), ...may]; // --new: the person chose a new room here already
-  if (may[0] === '--guest') folder = here; // a guest chat gets a new empty folder of its own, so the pick does not count
-  // This process stops reading the keyboard for good before the join starts: a read still pending here
-  // takes keys meant for the AI tool, which then looks frozen.
-  // Ctrl+C belongs to the join and its tool from here on.
+  // A guest chat gets a new empty folder of its own, so the pick does not count.
+  if (may[0] === '--guest') folder = here;
   quit();
   stdin.removeAllListeners('keypress');
-  stdin.destroy();
-  process.on('SIGINT', () => {});
-  console.log(`\nRunning${folder === here ? '' : ` in ${folder}`}: ${COMMAND} ${args.join(' ')}\nNext time you can type that yourself${folder === here ? '' : ', from that folder'}.`);
-  if (act === 'start') console.log(`To bring a second AI tool into this room, open another terminal window and type ${COMMAND} again.`);
-  console.log('');
-  process.exitCode = await new Promise((done) => spawn(process.execPath, [...cliArgs, ...args], { cwd: folder, stdio: 'inherit' }).on('exit', (c) => done(c ?? 1)).on('error', () => done(1)));
+  process.exitCode = await ended(launch(joinArgs({ act, room, tool: tool.args, may }), folder));
 }
 
 // The longest link this command hands the system to open: a desktop app's link holds the first prompt.
@@ -505,10 +632,11 @@ const POST_WAKE = "each post, and each message on the room page, wakes every oth
 // Only an everyone room wakes the others when a chat joins, in either sharing mode.
 const JOIN_WAKE = ' A chat that joins wakes the other AIs too.';
 
-export function showJoin({ app, tool, guest, server, posting, local, whose, more, dir }, { room, shown, mode, admin, limit, news }, notes, timed) {
+export function showJoin({ app, tool, guest, server, posting, local, whose, more, dir, ignorePage }, { room, shown, mode, admin, limit, news }, notes, timed) {
   const ends = timed && new Date(Date.now() + limit.endsIn).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const opening = app ? '' : `Opening ${TOOLS[tool]}${guest ? ' as a guest' : ' here'}.`;
   const elsewhere = `${COMMAND} join ${room}${server === OFFICIAL ? '' : ` --server ${server}`}`;
+  const mine = ignorePage ? ' --ignore-page' : ''; // another tool of this person's makes the same choice
   const page = admin && `${server}/r/${room}#admin=${admin}`;
   const sharing = [
     posting
@@ -516,6 +644,7 @@ export function showJoin({ app, tool, guest, server, posting, local, whose, more
         'To share something, ask your AI in plain words to post it to the room. ' +
         'It posts what it writes, so read what it says it posted. A paused chat cannot post.'
       : 'From now on, what you type in this chat and each final answer go to everyone in the room. The first prompt, from NASC Rooms, is not shared. Start a message with aside: to keep it and its answer out of the room.',
+    ...(ignorePage ? ['Your AI reads only what joined chats post and the room server\'s own notices: a message typed on the room page never reaches it through the room and never wakes it. The room page says so beside your chat.'] : []),
     app ? 'Leave this window open. Press Ctrl+C in it to leave the room and put this folder back.' : 'Close the chat to leave the room.',
   ];
   const wakes = (posting && mode !== 'quiet' ? POST_WAKE : WAKES[mode]) + (mode === 'everyone' ? JOIN_WAKE : '');
@@ -531,7 +660,7 @@ export function showJoin({ app, tool, guest, server, posting, local, whose, more
             ...(ends ? [['Ends', `${ends}, and this chat leaves the room then`]] : []),
           ],
           // When a code is needed and when it is not, said once, where the room is made.
-          under: admin ? [['Add a tool here', `${COMMAND} join`], ...(local ? [] : [['From elsewhere', elsewhere]]), ['Room page', page]] : [['Add a tool', elsewhere]],
+          under: admin ? [['Add a tool here', `${COMMAND} join${mine}`], ...(local ? [] : [['From elsewhere', elsewhere]]), ['Room page', page]] : [['Add a tool', elsewhere + mine]],
         }) + (opening && `\n\n  ${opening}`) + '\n',
         ...(whose ? [whose] : []),
         `Wake mode ${mode}: ${wakes}`,
@@ -542,7 +671,7 @@ export function showJoin({ app, tool, guest, server, posting, local, whose, more
         `NASC Rooms: joined room ${room} as ${shown} at ${server}.${opening && ` ${opening}`}`,
         ...(page ? [`Room page, with lock and close for you: ${page}`] : []),
         ...(whose ? [whose] : []),
-        ...(admin ? [`To bring in another AI tool on this computer, open another terminal and type: ${COMMAND} join (no code needed here).${local ? '' : ` From any other computer the code is needed: ${elsewhere}`}`] : []),
+        ...(admin ? [`To bring in another AI tool on this computer, open another terminal and type: ${COMMAND} join${mine} (no code needed here).${local ? '' : ` From any other computer the code is needed: ${elsewhere}`}`] : []),
         `Wake mode ${mode}: ${wakes}`,
         ...notes,
         ...(ends ? [`This room has a time limit: it ends at ${ends}, and this chat leaves the room then.`] : []),
@@ -552,13 +681,13 @@ export function showJoin({ app, tool, guest, server, posting, local, whose, more
   console.log(lines.map((l, i) => (i ? `  - ${l}` : l)).join('\n') + '\n');
   // The other tools picked, each in a terminal of its own, joining this same room from this folder.
   for (const m of more) {
-    const again = ['join', room, '--server', server, '--tool', m, ...(guest ? ['--guest'] : [])];
+    const again = ['join', room, '--server', server, '--tool', m, ...(guest ? ['--guest'] : []), ...(ignorePage ? ['--ignore-page'] : [])];
     console.log(openTab(again, dir) ? `NASC Rooms: opening ${TOOLS[m]} in a new terminal.` : `NASC Rooms: no new terminal was opened for ${TOOLS[m]}. In another terminal, in this folder, type: ${COMMAND} ${again.join(' ')}`);
   }
   return page;
 }
 
-export async function desktopSession({ tool, dir, posting, server }, { room, key, news }, { prompt, record, page, closing }) {
+export async function desktopSession({ tool, dir, posting, server, ignorePage }, { room, key, news }, { prompt, record, page, closing }) {
   // Each app takes a link that opens a new chat in a folder with its first message typed in, not sent: the
   // Claude app's opens a new session in its Code tab. Only for a person at a terminal: a script or a test
   // must not open windows. The link holds the folder and the first prompt, which holds no key, and goes to
@@ -587,7 +716,7 @@ export async function desktopSession({ tool, dir, posting, server }, { room, key
   );
   // Looked at before the files go: a record still there means no chat in the app ever took it.
   let never = false;
-  const view = person ? liveView({ room, key, server, dir, prompt, record, opened, trust, open, page, claude, posting, news }) : undefined;
+  const view = person ? liveView({ room, key, server, dir, prompt, record, opened, trust, open, page, claude, posting, news, ignorePage }) : undefined;
   await hold(
     closing,
     () => fetch(`${server}/api/rooms/${room}`, { signal: AbortSignal.timeout(5000) }).then((r) => r.status === 404, () => false),

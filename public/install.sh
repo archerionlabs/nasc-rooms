@@ -61,6 +61,32 @@ main() {
     echo "There is nothing to approve: macOS asks about a downloaded program only when it carries the quarantine mark a browser adds, and curl adds none."
   fi
 
+  # On Linux, nasc-rooms:// links for this account, the freedesktop way, for the Open NASC Rooms button on a web page:
+  # open takes only a room code from a link and asks before it joins. With no terminal and --hidden, as on Windows, it
+  # shows only its page, and opens a terminal window for the join. A folder name a desktop file cannot quote plainly
+  # is not registered.
+  apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  if [ "$os" = linux ]; then
+    open="\"$dir/nasc-rooms\" open --hidden %u"
+    unable="nasc-rooms:// links could not be registered on this computer, so the Open NASC Rooms button on a web page does not open NASC Rooms here. Everything else works."
+    if [ -n "${NASC_ROOMS_TEST_DIR:-}" ]; then
+      echo "Test mode, so no link is registered. A nasc-rooms:// link would run: $open"
+    elif ! command -v xdg-mime > /dev/null 2>&1; then
+      echo "nasc-rooms:// links are not registered, since this computer has no xdg-mime, so the Open NASC Rooms button on a web page does not open NASC Rooms here. Everything else works."
+    else
+      case "$dir" in
+        *[\"\`\$\\%]*) echo "$unable" ;;
+        *)
+          { mkdir -p "$apps" &&
+            printf '[Desktop Entry]\nType=Application\nName=NASC Rooms\nExec=%s\nTerminal=false\nNoDisplay=true\nMimeType=x-scheme-handler/nasc-rooms;\n' "$open" > "$apps/nasc-rooms.desktop" &&
+            xdg-mime default nasc-rooms.desktop x-scheme-handler/nasc-rooms > /dev/null 2>&1 &&
+            echo "Registered nasc-rooms:// links for your account, so the Open NASC Rooms button on a web page opens NASC Rooms."; } ||
+            echo "$unable"
+          ;;
+      esac
+    fi
+  fi
+
   case ":$PATH:" in
     *":$dir:"*) echo "Type nasc-rooms to start." ;;
     *)
@@ -76,7 +102,15 @@ main() {
       ;;
   esac
   echo "To update, run this installer again. To uninstall, run the line below. It runs undo --all first, which takes out the hooks and files its joins left, since hooks left without the program refuse every tool call in their folder."
-  echo "  \"$dir/nasc-rooms\" undo --all && rm \"$dir/nasc-rooms\""
+  unlink=
+  if [ "$os" = linux ]; then
+    unlink=" && rm -f \"$apps/nasc-rooms.desktop\""
+    # And the account's default that xdg-mime wrote, which would name a desktop file that is gone. Where the system
+    # package is installed, its desktop file of the same name then opens the links.
+    mimeapps="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
+    if [ -f "$mimeapps" ]; then unlink="$unlink && sed -i '/^x-scheme-handler\\/nasc-rooms=nasc-rooms\\.desktop;*\$/d' \"$mimeapps\""; fi
+  fi
+  printf '  %s\n' "\"$dir/nasc-rooms\" undo --all && rm \"$dir/nasc-rooms\"$unlink"
 }
 
 main "$@"

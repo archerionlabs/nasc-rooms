@@ -94,7 +94,7 @@ async function startServer(server) {
   fail(`No room server answered at ${server}, and none could be started there.`);
 }
 
-export async function joinServer(code, { server, wake, postRoom, local, name, tool, deaf, posting }) {
+export async function joinServer(code, { server, wake, postRoom, local, name, tool, deaf, posting, ignorePage }) {
   // The room is joined here, before the tool starts, so the hook never has to learn it from the chat.
   const ask = async (path, body) => {
     const res = await post(`${server}/api/rooms${path}`, body).catch(() => null);
@@ -124,7 +124,7 @@ export async function joinServer(code, { server, wake, postRoom, local, name, to
   }
   // A Devin chat with no node:sqlite to see its person type is not woken, and the room page says so. `postRooms` says
   // this command knows post rooms, so a server can refuse an older one, which would tell its person all is shared.
-  const { room, key, name: shown, limit, wake: mode = 'everyone', share = 'auto', version: latest } = await ask(`/${code}/join`, { name, tool: TOOLS[tool], postRooms: true, ...(deaf && { wakeable: false }) });
+  const { room, key, name: shown, limit, wake: mode = 'everyone', share = 'auto', version: latest, ignorePage: kept } = await ask(`/${code}/join`, { name, tool: TOOLS[tool], postRooms: true, ...(deaf && { wakeable: false }), ...(ignorePage && { ignorePage: true }) });
   // The reply goes into the terminal, the tool's command line, its first prompt and the record the
   // hook trusts, so it must have exactly the shape this server gives: the name as asked, maybe numbered.
   if (
@@ -139,6 +139,13 @@ export async function joinServer(code, { server, wake, postRoom, local, name, to
   if ((share === 'post') !== posting) {
     await leave({ server, room, key });
     fail(`Room ${room} at ${server} answered the join as ${posting ? 'a room that shares everything' : 'a post room'}, not as it said before, so no chat was opened.`);
+  }
+  // A server older than --ignore-page joins the chat without it, and its AI would read what is typed on the room page,
+  // which its person chose it would not. So no chat opens: the seat goes, and a room this command made goes too.
+  if (ignorePage && kept !== true) {
+    await leave({ server, room, key });
+    if (admin) await post(`${server}/api/rooms/${room}/close`, { admin }, 3000).catch(() => {});
+    fail(`The room server at ${server} cannot keep messages typed on the room page from your AI (--ignore-page), so no chat was opened. Join without --ignore-page, or use another server.`);
   }
   // The server's own NASC Rooms, which it adds to its join reply: a newer one than this command is named once the
   // chat is in. Only a version made of numbers reaches the terminal, and anything else says nothing.

@@ -599,6 +599,7 @@ test('a woken turn may read its own room, and nothing else', () => {
     'mcp__nascrooms__room_say', // its reply is for its person: it posts nothing
     'mcp__nascrooms2__room_read', // the same server registered under another name
     'mcp__nascrooms__room_pause', 'mcp__nascrooms__room_leave',
+    'mcp__nascrooms__room_voice', // voice notes, read only when the person asks
     'mcp__files__read_file', // a file reader from any other server
     undefined,
   ]) assert.equal(allowedWhenWoken(name), false, String(name));
@@ -626,6 +627,8 @@ test('the guard blocks a woken turn, and typing hands the turn back to the perso
   assert.match(blocked.permissionDecisionReason, /except room_read of the nascrooms server \(mcp__nascrooms__room_read\)\. Reply with exactly the text between its two lines of equals signs, word for word, and nothing else\./); // says what to do
   assert.equal(guardSays({ ...call, tool_name: 'mcp__nascrooms__room_read', tool_input: {} }), 'allowed');
   assert.equal(guardSays({ ...call, tool_name: 'Read', tool_input: { file_path: 'a.txt' } }).permissionDecision, 'deny'); // not even a read
+  // Voice notes wait for the person to ask, for all of them or a part.
+  for (const tool_input of [{}, { from: 12 }, { from: 10, to: 14 }, { last: 5 }]) assert.equal(guardSays({ ...call, tool_name: 'mcp__nascrooms__room_voice', tool_input }).permissionDecision, 'deny', JSON.stringify(tool_input));
   assert.equal(guardSays({ ...call, session_id: 'never-joined' }), 'allowed');
   assert.equal(run(['typed', 'L5'], { session_id: 's1', prompt: 'fix the bug' }).status, 0);
   assert.equal(guardSays(call), 'allowed');
@@ -1485,7 +1488,7 @@ test('Copilot names are mapped once, and a tool the map does not know matches no
   for (const name of [
     'powershell', 'bash', 'view', 'rg', 'glob', 'apply_patch', 'web_fetch', 'task', 'read_powershell', 'nascrooms-room_say',
     // Room text cannot pause or end the chat. The connection names its room, so no room is joined or named.
-    'nascrooms-room_pause', 'nascrooms-room_leave',
+    'nascrooms-room_pause', 'nascrooms-room_leave', 'nascrooms-room_voice',
     'nascrooms2-room_read', // the same server registered under another name
     'github-get_file',
     // Tools of its own that share a name with an allowed one.

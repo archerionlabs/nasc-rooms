@@ -1,14 +1,13 @@
 // Hosting on Cloudflare: a Worker in front and one Durable Object per room, so rooms share no memory.
 // Plain classes over small interfaces (a storage, a namespace with getByName, a rate limiter, the
 // assets), so the tests run them under Node; worker/index.js ties them to Cloudflare.
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { createHandler, callerOf, crossSite, fail, json, readBody, starterOf } from '../src/app.js';
-import { ALPHABET, HOUR, Rooms, RoomError, SHARES, WAKES, newCode } from '../src/rooms.js';
+import { ALPHABET, HOUR, PAGE_GONE, Rooms, RoomError, SHARES, WAKES, newCode, sameKey } from '../src/rooms.js';
 
 const MINUTE = 60_000;
 const CODE = new RegExp(`^[${ALPHABET}]{12}$`);
 const KEY = /^[a-f0-9]{32}$/;
-const SEAT_ROUTES = ['wait', 'post', 'leave', 'look'];
+const SEAT_ROUTES = ['wait', 'post', 'leave', 'look', 'talk', 'hear'];
 const DAY = 24 * HOUR;
 const ipOf = (request) => callerOf(request.headers.get('cf-connecting-ip'));
 
@@ -20,8 +19,6 @@ const joinOf = (tool) => (Object.hasOwn(JOINS, tool) ? JOINS[tool] : 'join:other
 // By the clock, not the sweep's mark, so a close in the moment between the end and the alarm counts as the time limit.
 const ranOut = (room) => Boolean(room?.limit && Date.now() >= room.limit.endsAt);
 const DAYS_KEPT = 400;
-// Compared by hash, so the time it takes says nothing about how much of the key was right.
-const sameKey = (given, key) => timingSafeEqual(createHash('sha256').update(String(given)).digest(), createHash('sha256').update(key).digest());
 
 // The free rooms: an hour each with a warning at 50 minutes, readable for 10
 // minutes after that, 60 requests a minute per seat, 10 starts an hour and 20 a day per address, 2 an hour once half
@@ -81,7 +78,7 @@ export function createWorker(policy) {
       if (!CODE.test(code) || cross) return shared(request, { ip });
       // Each request that names a room wakes its object, so every one is counted per address before any
       // object is asked. One without a seat key may be a guess at a code and gets the lookups' count. One with a
-      // key, on a chat's own routes (its MCP connection, and its hook's wait, post and leave), gets a larger
+      // key, on a chat's own routes (its MCP connection, and its hook's wait, post and leave) or a room page's voice, gets a larger
       // count of its own, since every chat behind an address uses it; a made-up key is in that count too, and
       // the room's object counts real seats by key after that. Elsewhere a key buys nothing.
       const keyed = isMcp || (request.method === 'POST' && SEAT_ROUTES.includes(action) && KEY.test((await readBody(request.clone()).catch(() => null))?.key));
@@ -89,7 +86,7 @@ export function createWorker(policy) {
       const answer = await env.ROOM.getByName(code).fetch(request);
       // A key tried on a room that does not exist gets what a wrong key gets, so it learns nothing.
       if (keyed && answer.status === 404 && (await answer.clone().json()).error === 'no_room')
-        return json(404, { error: 'not_joined', message: 'This chat is not in that room.' });
+        return json(404, { error: 'not_joined', message: action === 'talk' || action === 'hear' ? PAGE_GONE : 'This chat is not in that room.' });
       return answer;
     } catch (e) {
       return fail(e);
@@ -193,6 +190,13 @@ export class StartsObject {
 }
 
 const messageKey = (n) => `m:${String(n).padStart(6, '0')}`; // listed in order
+const noteKey = (n) => `v:${String(n).padStart(6, '0')}`;
+
+// Workers AI's speech model, as the room server's `hear`, when the Worker has the AI binding.
+const hearWith = (ai) => async (audio) => {
+  const out = await ai.run('@cf/openai/whisper-large-v3-turbo', { audio, vad_filter: true, language: 'en' });
+  return { text: out?.text, seconds: out?.transcription_info?.duration };
+};
 
 // The next moment a sweep has something to do in this room: its end, its warning, or a seat to give up.
 const nextAlarm = (room, limits) =>
@@ -206,8 +210,8 @@ const nextAlarm = (room, limits) =>
   );
 
 // One room's object: a Rooms holding at most that room, kept in storage so it outlives the object.
-// The room goes under one key without its messages and listeners, and each message under a key of its
-// own, written once. An alarm does what the Node server's sweeper does. `keep` is the object's waitUntil, so a count
+// The room goes under one key without its messages, voice notes, listeners and pages, and each message and note under a
+// key of its own, written once. An alarm does what the Node server's sweeper does. `keep` is the object's waitUntil, so a count
 // sent after an answer is not cut off.
 export class RoomObject {
   constructor(storage, env, limits, keep = () => {}) {
@@ -215,7 +219,8 @@ export class RoomObject {
     this.env = env;
     this.keep = keep;
     this.rooms = new Rooms(limits);
-    this.handle = createHandler(env, {}, this.rooms);
+    // The operator's key is the secret OPERATOR_KEY here, as the stats key is STATS_KEY; the handler reads it by the Node server's name.
+    this.handle = createHandler({ ...env, NASC_ROOMS_OPERATOR_KEY: env.OPERATOR_KEY }, { hear: env.AI && hearWith(env.AI) }, this.rooms);
     this.ready = this.#restore();
   }
 
@@ -229,10 +234,13 @@ export class RoomObject {
     const room = await this.storage.get('room');
     if (!room) return;
     room.messages = [...(await this.storage.list({ prefix: 'm:' })).values()];
+    room.notes = [...(await this.storage.list({ prefix: 'v:' })).values()];
     room.listeners = new Set();
+    room.pages = new Map(); // nobody is in voice once the object restarts: its feeds ended with it, and each page's switch
     this.rooms.rooms.set(room.code, room);
     this.rooms.chars = room.chars;
     this.saved = room.messages.length;
+    this.notesSaved = room.notes.length;
     this.last = room;
   }
 
@@ -253,11 +261,13 @@ export class RoomObject {
     const [room] = this.rooms.rooms.values();
     const key = new URL(request.url).pathname === '/mcp' ? String(request.headers.get('x-nasc-rooms-chat')).split('.')[1] : undefined;
     const stranger = key !== undefined && !(room?.chats.has(key) || room?.gone.has(key));
+    const heard = room?.heard;
     const answer = await this.handle(request, { ip: ipOf(request) });
     const { pathname } = new URL(request.url);
     // Every request that can change a room is a POST, and one that was refused changed nothing worth a write, nor
-    // does a live view's look.
-    if (request.method === 'POST' && answer.ok && !stranger && !pathname.endsWith('/look')) await this.#save();
+    // does a live view's look, nor anything a room page does in voice, which lives in memory only. A clip the speech model
+    // failed on is refused and still counts against the room's minutes, so that is saved.
+    if (request.method === 'POST' && (answer.ok || room?.heard !== heard) && !stranger && !pathname.endsWith('/look') && !pathname.endsWith('/talk')) await this.#save();
     // The day's totals: a chat joined, by its tool, and a room its host closed before its time limit ended it.
     if (request.method === 'POST' && answer.status === 201 && pathname.endsWith('/join')) this.#count(answer.clone().json().then(({ key }) => [joinOf(room?.chats.get(key)?.tool)]));
     if (request.method === 'POST' && answer.ok && pathname.endsWith('/close') && !ranOut(room)) this.#count(['ended:host']);
@@ -274,7 +284,7 @@ export class RoomObject {
     const [room] = this.rooms.rooms.values();
     if (!room) {
       if (this.saved === undefined) return; // nothing was kept, as for a lookup of a code with no room
-      this.saved = undefined;
+      this.saved = this.notesSaved = undefined;
       await this.storage.deleteAlarm();
       await this.storage.deleteAll(); // the room has ended, and nothing of it stays
       // A room nobody ever joined or wrote in (`used`, set by Rooms), closed or expired, gives its start back to the
@@ -285,13 +295,15 @@ export class RoomObject {
       return;
     }
     this.last = room;
-    const { messages, listeners, ...kept } = room;
+    const { messages, notes, listeners, pages, ...kept } = room; // the room pages, and so who is in voice, are never stored
     const writes = [
       this.storage.put('room', kept),
       ...messages.slice(this.saved).map((m) => this.storage.put(messageKey(m.n), m)),
+      ...notes.slice(this.notesSaved).map((v) => this.storage.put(noteKey(v.n), v)),
       this.storage.setAlarm(nextAlarm(room, this.rooms.limits)),
     ];
     this.saved = messages.length;
+    this.notesSaved = notes.length;
     await Promise.all(writes);
   }
 }

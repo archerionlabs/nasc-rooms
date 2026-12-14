@@ -76,6 +76,34 @@ export function hostedEnv(vars = {}, limits = FREE.limits) {
   return env;
 }
 
+// A stand-in speech model. A clip, made by `clip`, is base64 of what the model should answer: the text it hears and the
+// seconds it reports, or `fail` for a model that refuses. `hear` is the room server's shape, and `ai` Workers AI's
+// binding, which keeps what it was asked. Setting `hold` to a promise keeps each call waiting until it settles.
+export const clip = (said) => Buffer.from(JSON.stringify(said)).toString('base64');
+export function fakeModel() {
+  const model = { calls: 0, running: 0, most: 0, hold: null, asked: [] };
+  model.hear = async (audio) => {
+    model.calls++;
+    model.most = Math.max(model.most, ++model.running);
+    try {
+      await model.hold;
+      const said = JSON.parse(Buffer.from(audio, 'base64').toString());
+      if (said.fail) throw new Error('3040: Capacity temporarily exceeded');
+      return said;
+    } finally {
+      model.running--;
+    }
+  };
+  model.ai = {
+    run: async (name, input) => {
+      model.asked.push([name, input]);
+      const { text, seconds } = await model.hear(input.audio);
+      return { text, ...(seconds !== undefined && { transcription_info: { duration: seconds } }) };
+    },
+  };
+  return model;
+}
+
 // The Worker behind a Node server, with the caller's address where Cloudflare puts it, and in place
 // of the Node server's rooms a stand-in that finds each room in its own object.
 export function hostedServer(vars, policy = {}) {

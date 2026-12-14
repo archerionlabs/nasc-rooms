@@ -23,7 +23,7 @@ const TOML_BLOCK = new RegExp(
     `(?:default_tools_approval_mode = "approve"\\r?\\n)?`,
 );
 // The room's tools, by name: each tool lets these run without asking, and no other tool a room server offers.
-export const ROOM_TOOLS = ['room_read', 'room_say', 'room_pause', 'room_leave'];
+export const ROOM_TOOLS = ['room_read', 'room_say', 'room_pause', 'room_leave', 'room_voice'];
 
 const parse = (text) => JSON.parse(text.replace(/^\uFEFF/, ''));
 export const readJson = (file) => {
@@ -443,12 +443,11 @@ export function codexTrusts(dir) {
   }
 }
 
-// A room connection written in the folder names its chat, so one such join per folder at a time. A
-// running join says so by refreshing its time in this file every 30 seconds. A process number
-// could be taken by another program after a crash; a time that stops moving cannot. One that is
-// two minutes old is gone, and this join takes over the folder and its clean-up, `putBack`.
-export const holdFolder = (launchDir, seat, launch, putBack, who) => {
-  const beat = join(launchDir, `${launch}.json`);
+// A running command says it holds something by refreshing its time in the file `beat` every 30 seconds. A
+// process number could be taken by another program after a crash; a time that stops moving cannot. One that
+// is two minutes old is gone, and this command takes over and runs the clean-up, `putBack`. False while
+// another holds it.
+export const holdBeat = (beat, seat, putBack = () => {}) => {
   const claim = () => {
     try {
       writeFileSync(beat, JSON.stringify({ [seat]: Date.now() }), { flag: 'wx' });
@@ -493,8 +492,7 @@ export const holdFolder = (launchDir, seat, launch, putBack, who) => {
     rmSync(aside, { force: true });
     return claim();
   };
-  if (!claim() && !(stale() && takeOver()))
-    fail(`Another nasc-rooms join is running in this folder. ${who} reads the room connection from the folder, so one join at a time here: close that chat first, or join from another folder.`);
+  if (!claim() && !(stale() && takeOver())) return false;
   // In place before the first write to the folder. Files another join has taken over are its own.
   cleanups.push(() => {
     if (!holding()) return;
@@ -506,4 +504,10 @@ export const holdFolder = (launchDir, seat, launch, putBack, who) => {
       if (holding()) replace(beat, JSON.stringify({ [seat]: Date.now() })); // whole: every hook reads it
     } catch {}
   }, 30_000).unref();
+  return true;
+};
+// A room connection written in the folder names its chat, so one such join per folder at a time.
+export const holdFolder = (launchDir, seat, launch, putBack, who) => {
+  if (!holdBeat(join(launchDir, `${launch}.json`), seat, putBack))
+    fail(`Another nasc-rooms join is running in this folder. ${who} reads the room connection from the folder, so one join at a time here: close that chat first, or join from another folder.`);
 };

@@ -60,14 +60,30 @@ input, textarea {
 }
 textarea { resize: vertical; min-height: 2.75rem; }
 #code { width: 11rem; font-family: var(--mono); letter-spacing: 0.12em; text-transform: uppercase; }
-button {
+button, a.button {
   font: 600 0.95rem/1 var(--sans); min-height: 2.75rem; padding: 0 1.1rem;
   border: 1px solid var(--ink); border-radius: 0.6rem; background: var(--ink); color: var(--paper); cursor: pointer;
 }
-button:hover { background: color-mix(in srgb, var(--ink) 84%, var(--paper)); }
+button:hover, a.button:hover { background: color-mix(in srgb, var(--ink) 84%, var(--paper)); }
+/* A link drawn as a button: Join with my AI, which hands the room to the installed program. */
+a.button { display: inline-flex; align-items: center; text-decoration: none; line-height: 1.3; padding-block: 0.5rem; } /* room to wrap on a phone */
 button.plain { background: var(--panel); color: var(--ink); border-color: var(--soft); }
 button.plain:hover { background: var(--paper); border-color: var(--ink); }
+/* The page nasc-rooms open shows on the person's computer (src/page): a button waiting for answers looks it, a folder
+   path longer than a narrow window wraps, and each step's heading has its step line above it. */
+.step button:disabled { opacity: 0.55; cursor: not-allowed; }
+.step .wake span, .wrap { overflow-wrap: anywhere; }
+.step h1 .hint { display: block; font-weight: 400; letter-spacing: 0; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+/* A notice folded to its first sentence, the rest one click away. */
+.notice > p { margin: 0; }
+.notice details summary { width: fit-content; padding: 0.35rem 0 0; font-weight: 600; cursor: pointer; } /* keeps its arrow */
+.notice details p { margin: 0.4rem 0 0; }
+/* The one question about voice notes, asked once per browser. */
+.ask { margin: 0.9rem 0 0; }
+.ask > p { margin: 0 0 0.4rem; font-weight: 650; }
+/* Start your AI: one button for each tool. */
+.launch { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .notice { border: 1px solid color-mix(in srgb, var(--signal) 35%, var(--line)); border-radius: 0.75rem; padding: 0.7rem 0.9rem; background: color-mix(in srgb, var(--signal) 7%, var(--panel)); margin: 0.9rem 0; font-size: 0.95rem; }
 .mode { margin: 0.75rem 0 0; color: var(--soft); font-size: 0.95rem; }
 .wake { border: 1px solid var(--line); border-radius: 0.75rem; background: var(--panel); margin: 1.1rem 0 1.25rem; padding: 0.6rem 1rem 0.75rem; }
@@ -99,10 +115,127 @@ button.plain:hover { background: var(--paper); border-color: var(--ink); }
 .note .who { color: var(--soft); }
 .note .who::before { display: none; }
 .when { font-weight: 400; color: var(--soft); margin-left: 0.5rem; font-variant-numeric: tabular-nums; }
+/* Voice notes: the number, the time, the name and a Copy button on one line that wraps, then what was said. */
+/* Chat: the conversation with the message box under it, and the voice notes beside them, the narrower column, on a wide
+   screen. With notes, a wide window gives the two more room than the page's one column. */
+.beside { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "conv" "compose"; gap: 0.75rem 2rem; }
+.conversation { grid-area: conv; position: relative; min-width: 0; min-height: 0; }
+.compose { grid-area: compose; min-width: 0; }
+#notes { min-width: 0; min-height: 0; position: relative; }
+@media (min-width: 43rem) {
+  .beside:has(> #notes:not([hidden])) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-areas: "conv notes" "compose notes"; }
+  .beside > #notes { grid-area: notes; }
+  #notes-toggle { display: none; } /* both show */
+}
+@media (min-width: 64rem) { .beside:has(> #notes:not([hidden])) { width: min(72rem, 100vw - 2.5rem); margin-left: calc((100% - min(72rem, 100vw - 2.5rem)) / 2); } }
+/* Over the box: what voice last said, the line about the AI chats, and on a narrow screen the button that swaps in the
+   voice notes. */
+.voice-line { margin: 0.2rem 0 0; color: var(--soft); font-size: 0.9rem; }
+.voice-line:not(:has(#voice-line:not(:empty), #voice-why:not([hidden]))) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+/* At the top of the voice notes: this page's own state, its switch, and what the switch means. */
+.notes-me { margin: 0 0 0.6rem; font-size: 0.95rem; }
+.notes-me .row { align-items: center; gap: 0.4rem 0.6rem; margin: 0; }
+.notes-me .row span { flex: 1 1 100%; font-weight: 650; } /* the switch on a line of its own, under its words */
+.notes-me .hint { margin: 0.3rem 0 0; font-size: 0.85rem; }
+.over-box { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; }
+.over-box #chat-ais { flex: 1 1 8rem; margin: 0.3rem 0; }
+/* New messages, New voice notes: over the end of their list, for a person who scrolled up when something new came. */
+.jump { margin: 0; text-align: center; pointer-events: none; }
+.jump button { pointer-events: auto; box-shadow: 0 2px 10px rgb(0 0 0 / 0.2); }
+.conversation > .jump { position: absolute; left: 0; right: 0; bottom: 0.5rem; }
+#notes > .jump { position: sticky; bottom: 0.5rem; }
+.shared-short { display: none; margin: 0.3rem 0 0; color: var(--soft); font-size: 0.9rem; }
+/* Chat (room.js marks the tab shown on <html>): the heading and the warning shrink to a line each, and the footer waits
+   on Start, as the host's buttons do on a narrow screen. */
+html[data-tab="chat"] .tag.wide, html[data-tab="chat"] footer, html[data-tab="chat"] #shared { display: none; }
+html[data-tab="chat"] .shared-short { display: block; }
+html[data-tab="chat"] .bar h1 { font-size: 1.1rem; }
+html[data-tab="chat"] #room-error { min-height: 0; margin: 0; }
+html[data-tab="chat"] #chat h2.small { margin-top: 0.6rem; }
+html[data-tab="chat"] #say { flex-wrap: nowrap; margin-top: 0.4rem; padding-top: 0.6rem; }
+html[data-tab="chat"] #say .field.grow { flex: 1 1 auto; min-width: 0; }
+/* As a messaging app, where the window is tall enough for it: the page is the window's height and does not scroll; the
+   conversation and the notes scroll on their own, the conversation never less than a few lines, and the message box
+   stays at the bottom, which a phone's browser brings into view above its keyboard as the person types. A short
+   conversation sits at the bottom, by the box. */
+/* shortcut: on a phone whose window is near 36rem tall, a browser toolbar showing and hiding may flip Chat between the
+   pinned layout and the page; check on a real phone before moving the line. */
+@media (min-height: 30.01rem) and (min-width: 30.01rem), (min-height: 36.01rem) {
+  html[data-tab="chat"] body { height: 100dvh; display: flex; flex-direction: column; padding-bottom: 0.75rem; }
+  html[data-tab="chat"] #room, html[data-tab="chat"] #room-tabs, html[data-tab="chat"] #chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  html[data-tab="chat"] .beside { flex: 1; min-height: 0; grid-template-rows: minmax(9.5rem, 1fr) auto; } /* room for the heading and 7rem of conversation; with less, the page scrolls and nothing overlaps */
+  html[data-tab="chat"] .conversation { display: flex; flex-direction: column; min-height: auto; }
+  html[data-tab="chat"] #log { flex: 1; min-height: 7rem; overflow-y: auto; display: flex; flex-direction: column; padding-right: 0.25rem; overflow-anchor: none; }
+  html[data-tab="chat"] #log > :first-child { margin-top: auto; }
+  html[data-tab="chat"] #notes { overflow-y: auto; padding-right: 0.25rem; overflow-anchor: none; } /* follow() in room.js keeps the place */
+  /* This page's own state, its switch and what it means stay in view at the top of the notes as they scroll. */
+  html[data-tab="chat"] #notes .notes-me { position: sticky; top: 0; z-index: 1; background: var(--paper); padding: 0.2rem 0 0.4rem; }
+}
+/* Not so tall: the Conversation heading gives way, still read by a screen reader. */
+@media (max-height: 45rem) { html[data-tab="chat"] #log-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
+/* Too short for it, as a phone on its side, a keyboard taking most of a small window or a page zoomed to 400 percent:
+   Chat is a page as any other, the box after the conversation, and the header scrolls away with the page. */
+@media (max-height: 30rem), (max-width: 30rem) and (max-height: 36rem) {
+  header.top { position: static; }
+  :root { scroll-padding-top: 0.75rem; }
+  html[data-tab="chat"] .beside { row-gap: 0.25rem; }
+  html[data-tab="chat"] #say { margin-top: 0; padding-top: 0.4rem; }
+}
+/* Narrow: one column, the conversation or, with Voice notes pressed, the notes, over the box. */
+@media not all and (min-width: 43rem) {
+  html[data-tab="chat"] #admin { display: none; }
+  html[data-tab="chat"] #notes { grid-area: conv; }
+  html[data-tab="chat"] #chat:not(.notes-view) #notes, html[data-tab="chat"] #chat.notes-view .conversation { display: none; }
+  /* With the notes shown, their own line says the state, so the voice line over the box steps out of sight, still said. */
+  html[data-tab="chat"] #chat.notes-view .voice-line { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+  html[data-tab="chat"] #chat.notes-view #voice-why { display: none; } /* not a stop for the keys while out of sight */
+}
+.log.notes { min-height: 0; }
+.notes .who { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.4rem; overflow-wrap: anywhere; }
+.notes .when { margin: 0; }
+.notes .num { color: var(--ink); font-variant-numeric: tabular-nums; }
+.notes .voice { color: var(--soft); font-weight: 400; } /* the page a note came from */
+.notes .who button { margin-left: auto; min-height: 2rem; padding: 0 0.75rem; font-size: 0.85rem; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.check { display: flex; gap: 0.6rem; align-items: center; color: var(--ink); font-size: 0.95rem; margin: 0.9rem 0 0; cursor: pointer; }
+.check input { width: 1.25rem; height: 1.25rem; flex: none; accent-color: var(--band); }
 .body { margin: 0.2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #say { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; margin-top: 1.25rem; border-top: 1px solid var(--line); padding-top: 1rem; }
-.field.name { flex: 0 1 10rem; }
 .field.grow { flex: 1 1 16rem; }
+/* The home and room pages' header: the name, then the tabs in the same row, held at the top of the window. On a narrow
+   screen the tabs go under the name. What the page scrolls to stops under it (room.js keeps --head at its height). */
+.top { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; column-gap: 1rem; padding: 0.25rem 0 0; margin-bottom: 0.75rem; background: var(--paper); }
+.top .mark { min-height: 2.75rem; }
+html { scroll-padding-top: calc(var(--head, 4rem) + 0.75rem); }
+.tag.wide { margin: 0 0 1.5rem; }
+@media (max-width: 40rem) { .tag.wide { display: none; } }
+/* Tabs, built by room.js: quiet text in the header row, the one shown in the page's ink, bolder and underlined, and a count
+   on a tab with something new on it. Without the script there are none, and every section shows. */
+.tabs { display: flex; flex-wrap: wrap; margin-left: auto; }
+/* This page's one voice control while it is in voice, Mute or Talk, before the tabs, so they stay where they were. */
+.top-voice { margin-left: auto; }
+.top-voice:not([hidden]) + .tabs { margin-left: 0; }
+.top-voice .talk { width: auto; min-height: 2.75rem; padding: 0 0.75rem; font-size: 0.95rem; }
+@media (max-width: 30rem) {
+  .top { column-gap: 0.5rem; } /* room for the name and Talk on one row at 320 px */
+  .tabs, .top-voice:not([hidden]) + .tabs { margin-left: -0.55rem; flex-basis: 100%; } /* a row of their own, under the name */
+}
+.tabs [role="tab"] { padding: 0 0.55rem; border: 0; border-radius: 0.4rem; background: none; color: var(--soft); font: 500 0.9rem/1 var(--sans); letter-spacing: 0.01em; }
+.tabs [role="tab"]:hover { background: none; color: var(--ink); }
+.tabs [role="tab"][aria-selected="true"] { color: var(--ink); font-weight: 700; text-decoration: underline 2px; text-underline-offset: 0.55em; }
+.tabs .quiet { margin-left: 0.3rem; font-weight: 400; }
+.tabs .count { display: inline-block; margin-left: 0.35rem; text-decoration: none; min-width: 1.35rem; padding: 0.15rem 0.4rem; border-radius: 999px; background: var(--signal); color: var(--paper); font-size: 0.8rem; line-height: 1.1; }
+[role="tabpanel"]:focus-visible { outline-offset: 4px; }
+/* You: what a person sets for themselves, their name and their voice controls, in one box at the top of the room. */
+.you { border: 1px solid var(--line); border-radius: 0.75rem; background: var(--panel); padding: 0.8rem 1rem 0.3rem; margin: 1.1rem 0 1rem; }
+.you #name { max-width: 20rem; }
+.you h2.small { margin-top: 1.1rem; }
+.you .row { margin: 0.6rem 0 0; }
+#voice-join:disabled { opacity: 0.6; cursor: progress; } /* while the browser asks for the microphone */
+#ptt-hint { margin: 0.2rem 0 0 1.85rem; } /* under its box's words */
+/* Talk: a large target that holds while pressed, by mouse, touch or key, and selects no text and opens no menu. */
+.talk { width: 100%; min-height: 3.5rem; font-size: 1.05rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.talk[aria-pressed="true"], .talk[aria-pressed="true"]:hover { background: var(--band); border-color: var(--band); color: var(--paper); }
 footer { margin-top: 2.5rem; border-top: 1px solid var(--line); color: var(--soft); font-size: 0.85rem; }
 footer a { color: inherit; }
 [hidden] { display: none !important; }

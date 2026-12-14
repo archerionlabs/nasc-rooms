@@ -1,5 +1,5 @@
-// What the test files share: a wait for something to become true, and the scratch NASC_ROOMS_HOME with the chat
-// states and join records the hooks keep there. Loading this file changes nothing: the hook reads NASC_ROOMS_HOME as
+// What the test files share: a wait for something to become true, the page nasc-rooms open shows, and the scratch
+// NASC_ROOMS_HOME with the chat states and join records the hooks keep there. Loading this file changes nothing: the hook reads NASC_ROOMS_HOME as
 // it loads, so `hookHome` sets it first and only then loads the hook.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,6 +18,26 @@ export const KEY = 'a'.repeat(32);
 export const ROOM = 'ABCD2345EFGH'; // a room code in the shape a server gives
 // The first prompt `nasc-rooms join` starts the tool with.
 export const first = (name) => `NASC Rooms: this chat is now in room ${ROOM} as ${name}.`;
+
+// The page nasc-rooms open showed, from the address it wrote to the suite's file (NASC_ROOMS_TEST_PAGE) in place of a
+// browser: its origin, port and key, and `api`, which calls it as the page does: with the key, and an answer as JSON
+// from the page's own origin.
+export async function pageAt(file) {
+  const read = () => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+  await until(() => /^http:\/\/127\.0\.0\.1:\d+\/#k=[0-9a-f]{64}$/.test(read()), 30_000);
+  const { origin, port, hash } = new URL(read());
+  const key = hash.slice('#k='.length);
+  const api = async (path, body) => {
+    const res = await fetch(
+      origin + path,
+      body === undefined
+        ? { headers: { 'X-Nasc-Rooms-Page': key } }
+        : { method: 'POST', headers: { 'X-Nasc-Rooms-Page': key, 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body) },
+    );
+    return { status: res.status, headers: res.headers, body: await res.json().catch(() => null) };
+  };
+  return { origin, port: Number(port), key, api };
+}
 
 // A new scratch NASC_ROOMS_HOME, the hook loaded with it, and helpers over the chat states in it.
 export async function hookHome() {

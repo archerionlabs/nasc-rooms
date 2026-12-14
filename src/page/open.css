@@ -1,0 +1,105 @@
+/* The page nasc-rooms open shows on this computer (src/page). Only that page loads this, after room.css, so nothing
+   here changes the room page. The palette and faces are room.css's. One accent, on each step's main button and
+   nowhere else; the rest is ink, soft grey and hairlines. */
+:root {
+  --accent: var(--band);
+  --on-accent: #ffffff;
+  --focus: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --on-accent: #101318; }
+}
+
+/* A narrower column, so a line of the consent text stays near 70 characters. */
+body { max-width: 38rem; padding: 1.5rem 1.5rem 4rem; }
+header { margin-bottom: 2.5rem; padding-bottom: 1rem; }
+.tag { font-size: 0.9rem; text-wrap: pretty; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.step input:focus-visible { outline-offset: 1px; }
+
+/* The one loud thing on each step: its question. */
+h1 { font-size: clamp(1.75rem, 1.2rem + 2.2vw, 2.25rem); line-height: 1.15; letter-spacing: -0.022em; margin: 0 0 1.5rem; text-wrap: balance; }
+.step h1 .hint { font: 400 0.875rem/1.4 var(--sans); color: var(--soft); min-height: 0; margin-bottom: 0.65rem; font-variant-numeric: tabular-nums; }
+.step p { margin: 0.75rem 0; text-wrap: pretty; }
+.step .notice { margin: 0 0 1.25rem; padding: 0.85rem 1rem; font-size: 1rem; }
+.step h2.small { font: 600 1rem/1.4 var(--sans); margin: 2rem 0 0.75rem; }
+
+/* A question: its legend reads as a label, not a box title, and each answer is a row the whole of which is the target. */
+.step .wake { border: 0; border-radius: 0; background: none; padding: 0; margin: 2rem 0 0; min-width: 0; }
+.step .wake legend { font: 600 1rem/1.4 var(--sans); color: var(--ink); padding: 0; margin: 0 0 0.75rem; }
+.step .wake label {
+  display: flex; gap: 0.75rem; align-items: flex-start; margin: 0 0 0.5rem; padding: 0.8rem 1rem;
+  border: 1px solid var(--line); border-radius: 0.6rem; background: var(--panel);
+  color: var(--ink); font-size: 1rem; line-height: 1.45;
+}
+.step .wake label:hover { border-color: var(--soft); }
+.step .wake label:active { background: var(--paper); }
+.step .wake label:has(:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.step .wake label:has(:disabled) { cursor: not-allowed; background: transparent; border-style: dashed; color: var(--soft); }
+/* A round mark drawn in the page's own ink, the same in both schemes; checked, a dot inside a ring. */
+.step .wake input {
+  appearance: none; width: 1.125rem; height: 1.125rem; margin: 0.16rem 0 0; padding: 0;
+  border: 1.5px solid var(--soft); border-radius: 50%; background: var(--panel);
+}
+.step .wake input:checked { border-color: var(--ink); background: var(--ink); box-shadow: inset 0 0 0 0.2rem var(--panel); }
+.step .wake input[type="checkbox"] { border-radius: 0.25rem; } /* a box, not a ring: one may be ticked beside the others */
+.step .wake input:disabled { border-style: dashed; }
+@media (forced-colors: active) {
+  .step .wake input { appearance: auto; } /* the system's own control, which its colours keep visible */
+}
+.step .wake b { font-weight: 600; }
+/* A tool: a button drawn as an answer row, the whole of which goes on; the one pressed last is outlined as a pick is. */
+.step .wake button.pick { display: block; width: 100%; min-height: 3rem; margin: 0 0 0.5rem; padding: 0.8rem 1rem; text-align: left; font: 400 1rem/1.45 var(--sans); background: var(--panel); border-color: var(--line); }
+.step .wake button.pick[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.step .wake button.pick:disabled { background: transparent; border-style: dashed; }
+.step .wake .hint { margin: 0.25rem 0 0; }
+/* The heading already asks what to do. */
+#step-what > fieldset:first-of-type > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* No asking, from a link: said under its row in the colour the page keeps for warnings. */
+#unasked-why:empty { min-height: 0; margin: 0; }
+#unasked-why:not(:empty) { color: var(--signal); font-weight: 600; font-size: 0.95rem; margin: -0.1rem 0 0.6rem; padding-left: 2.85rem; }
+#folder-set p:last-child { margin: 0.25rem 0 0; }
+/* A folder: its own name, then its whole path on the line under it, smaller and quieter. */
+.step .wake .path { display: block; margin-top: 0.15rem; font-size: 0.875rem; line-height: 1.4; color: var(--soft); }
+.step .wake .path > span { display: inline-block; } /* a line breaks after a \ or /, and inside a piece only when it is wider than the row */
+@supports selector(:has(*)) {
+  .step .wake input:focus-visible { outline: none; }
+  .step .wake label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+}
+
+/* Typed answers. A code or an address hangs under the choice that asked for it. */
+.step .field { margin: 2rem 0 0; }
+.step .field label { font: 600 1rem/1.4 var(--sans); color: var(--ink); margin: 0 0 0.5rem; }
+.step .field input { max-width: 24rem; min-height: 2.875rem; }
+.step .field .hint { margin: 0.5rem 0 0; }
+#code-row, #server-row { margin-top: 0.25rem; padding: 0.25rem 0 0.25rem 1rem; border-left: 2px solid var(--line); }
+#code-row label, #server-row label { font-weight: 500; font-size: 0.95rem; }
+#server { max-width: none; }
+
+/* What the join will do, said last, above the button that does it. */
+#summary:not(:empty) { margin: 2rem 0 0; padding-top: 1.25rem; border-top: 1px solid var(--line); font-size: 1.0625rem; line-height: 1.55; }
+
+/* The buttons: the way back on the left, the main one on the right, in the accent. */
+.step .missing { margin: 1.5rem 0 0; }
+.step .row { gap: 0.5rem; align-items: center; margin-top: 1.25rem; } /* clear of the line above, on every step */
+#step-room .row { margin-top: 2.5rem; }
+.step button { min-height: 2.875rem; padding: 0 1.25rem; font-size: 1rem; }
+.step button.plain { background: transparent; border-color: color-mix(in srgb, var(--soft) 60%, var(--line)); color: var(--ink); }
+.step button.plain:hover:not(:disabled) { background: var(--panel); border-color: var(--soft); }
+.step button.plain:active:not(:disabled) { background: var(--line); }
+.step .row > .main { margin-left: auto; min-width: 8.5rem; }
+.step .main, .row:has(> #join[hidden]) > #ignore { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.step .main:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, var(--ink)); border-color: color-mix(in srgb, var(--accent) 86%, var(--ink)); }
+.step .main:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 72%, var(--ink)); }
+.step button:disabled { opacity: 1; background: var(--line); border-color: var(--line); color: var(--soft); cursor: not-allowed; }
+@media (max-width: 30rem) {
+  .step .row > .main { flex: 1 1 100%; margin-left: 0; }
+}
+
+/* Under the steps: a short status line while they show, and the page's last word once they are gone. */
+#note { color: var(--soft); font-size: 0.95rem; }
+main:not(:has(.step:not([hidden]))) #note { font: 600 1.375rem/1.35 var(--sans); letter-spacing: -0.01em; color: var(--ink); text-wrap: balance; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .step button, .step .wake label { transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease; }
+}

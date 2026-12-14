@@ -6,6 +6,10 @@ const api = (path) => `/api/rooms${path}${token ? `?token=${encodeURIComponent(t
 // The official hosted server (OFFICIAL in src/rooms.js). Only its page shows our email and the lines about NASC in the
 // footer and when a room ends: a server someone else runs is not ours to advertise on.
 const HOSTED = location.origin === 'https://rooms.archerionlabs.com';
+// The tools a room page's buttons name, by the names NASC Rooms takes in a link (LINK_TOOLS in src/link.js), and their labels.
+const LAUNCH = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', copilot: 'Copilot CLI', devin: 'Devin CLI', 'codex-app': 'The Codex desktop app', 'claude-app': 'The Claude desktop app' };
+// A computer, not a phone or tablet: Windows, a Mac or Linux. An iPad says Macintosh, and has a touch screen.
+const desktop = ({ userAgent = '', maxTouchPoints = 0 }) => /Windows|Macintosh|Linux/.test(userAgent) && !/Android|CrOS|iPhone|iPad/.test(userAgent) && !(/Macintosh/.test(userAgent) && maxTouchPoints > 1);
 
 // Saves a value in this browser when one is given, and returns what is saved.
 const keep = (key, value) => {
@@ -20,8 +24,154 @@ const keep = (key, value) => {
 // out of the address bar, so copying the address to invite someone does not hand over the controls.
 const adminSlot = `nasc-rooms-admin-${code}`;
 const offered = new URLSearchParams(location.hash.slice(1)).get('admin');
+const askedTab = /^#[a-z-]+$/.test(location.hash) ? location.hash.slice(1) : null; // a link to a tab, as #chat, or a part, as #download
 let admin = code ? keep(adminSlot) : null;
 if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+
+// Tabs over the sections of `box` that carry data-tab, the tab's label, put in `place`, the page's header. A section's
+// data-name, or else its id, is its tab's name, which a link's #name opens too. Without this script there are no tabs
+// and every section shows, one under the other. The arrow keys, Home and End move along the tabs, and a tab shows its
+// section as it takes the focus. news() counts something new on a tab not shown and says so politely; the
+// count goes when the tab is opened. Nothing about the tabs is stored.
+let tabsNow;
+function tabs(box, label, wanted, place) {
+  const bar = Object.assign(document.createElement('div'), { className: 'tabs' });
+  bar.setAttribute('role', 'tablist');
+  bar.setAttribute('aria-label', label);
+  const told = Object.assign(document.createElement('p'), { className: 'sr' });
+  told.setAttribute('role', 'status');
+  const all = [...box.children].filter((panel) => panel.dataset.tab).map((panel) => {
+    const name = panel.dataset.name ?? panel.id;
+    const tab = Object.assign(document.createElement('button'), { type: 'button', id: `tab-${name}` });
+    const count = Object.assign(document.createElement('span'), { className: 'count', hidden: true });
+    tab.append(panel.dataset.tab, count);
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', panel.id);
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', tab.id);
+    panel.tabIndex = 0;
+    const t = { name, tab, panel, count, n: 0 };
+    tab.addEventListener('click', () => pick(t.name, false, true));
+    return t;
+  });
+  let shown;
+  // Shows the tab of that name, if there is one, and says whether it did. `focus`: the person moved to it by a key or a
+  // link on the page, so it takes the focus. `person`: they picked it, by those or a click, so a section that starts off
+  // the screen is brought up under the header.
+  function pick(name, focus, person = focus) {
+    const t = all.find((x) => x.name === name);
+    if (!t) return false;
+    shown = t;
+    document.documentElement.dataset.tab = t.name; // for room.css, which lays Chat out as a messaging app
+    for (const x of all) {
+      x.tab.setAttribute('aria-selected', String(x === t));
+      x.tab.tabIndex = x === t ? 0 : -1;
+      x.panel.hidden = x !== t;
+    }
+    t.n = 0;
+    t.count.hidden = true;
+    if (focus) t.tab.focus();
+    const top = person && t.panel.getBoundingClientRect().top;
+    if (person && (top < place.getBoundingClientRect().bottom || top > innerHeight)) t.panel.scrollIntoView({ block: 'start' });
+    return true;
+  }
+  bar.addEventListener('keydown', (ev) => {
+    const i = Math.max(0, all.findIndex((x) => x.tab === document.activeElement));
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[ev.key];
+    if (to === undefined) return;
+    ev.preventDefault();
+    pick(all[(to + all.length) % all.length].name, true);
+  });
+  bar.append(...all.map((x) => x.tab));
+  place.append(bar, told);
+  pick(wanted) || pick(all[0].name);
+  return {
+    pick,
+    news(name) {
+      const t = all.find((x) => x.name === name);
+      if (t === shown) return;
+      t.n++;
+      t.count.hidden = false;
+      t.count.replaceChildren(String(t.n), Object.assign(document.createElement('span'), { className: 'sr', textContent: ' new' }));
+      told.textContent = `${t.panel.dataset.tab}: ${t.n} new.`;
+    },
+    // A quiet note after a tab's label, such as how many AI chats the room has, read as part of its name.
+    note(name, text) {
+      const t = all.find((x) => x.name === name);
+      t.quiet ??= Object.assign(document.createElement('span'), { className: 'quiet' });
+      t.count.before(t.quiet);
+      t.quiet.replaceChildren(...(text ? [Object.assign(document.createElement('span'), { className: 'sr', textContent: ', ' }), text] : []));
+    },
+  };
+}
+// A link to #name opens that tab, or, for a part of one, as #download, the tab it is in with that part brought into
+// view. True when there was such a tab or part.
+function goTo(name, person) {
+  if (tabsNow?.pick(name, person)) return true;
+  const part = /^[a-z-]+$/.test(name ?? '') ? document.getElementById(name) : null;
+  const panel = part?.closest('[role="tabpanel"]');
+  if (!part || (panel && !tabsNow.pick(panel.dataset.name ?? panel.id, false, person))) return false;
+  sizeHead(); // as the page opens, before the header was first measured
+  part.scrollIntoView({ block: 'start' });
+  // Followed by the person, the focus goes with them, not left on a link that may be hidden now.
+  if (person) (part.hasAttribute('tabindex') || (part.tabIndex = -1), part.focus({ preventScroll: true }));
+  return true;
+}
+// A link to #name on this page, such as Download NASC Rooms, goes there; the address keeps no #.
+addEventListener('hashchange', () => goTo(location.hash.slice(1), true) && history.replaceState(null, '', location.pathname + location.search));
+// The header stays at the top of the window, so what the page scrolls to, a focused control or a #name, stops under it
+// and not behind it: the page's scroll-padding-top follows the header's height (room.css).
+const sizeHead = () => document.documentElement.style.setProperty('--head', `${$('top').offsetHeight}px`);
+new ResizeObserver(sizeHead).observe($('top'));
+
+// Keeps `scroller` at its end while the person is there, as `list` grows, as anything else in the scroller changes, or as
+// the scroller changes size, as when Chat opens. Scrolled up, they keep their place, and `button` shows when something
+// new comes to take them back down, and hands the focus to the scroller. Only the person's own scrolling moves them off
+// the end: the first scroll to where toEnd moved the scroller is its own, even when it arrives after the scroller shrank.
+// The button's own showing and hiding, which may sit inside the scroller, is no change to follow. In a window too short
+// to pin, the list does not scroll and the page does: the end is then the page's end, where the newest is brought into
+// view, and once the list scrolls again, a person who was reading higher up keeps that message and gets the button.
+function follow(scroller, list, button) {
+  let down = true;
+  let aimed = null;
+  let reading = null;
+  const paged = () => getComputedStyle(scroller).overflowY === 'visible'; // room.css scrolls it only where Chat is pinned
+  let wasPaged = paged();
+  const toEnd = () => {
+    const was = scroller.scrollTop;
+    down = true;
+    scroller.scrollTop = scroller.scrollHeight;
+    if (scroller.scrollTop !== was) aimed = scroller.scrollTop; // only a move has a scroll event to come
+  };
+  const show = (on) => button.hidden === !on || (button.hidden = !on);
+  scroller.addEventListener('scroll', () => {
+    if (wasPaged) return; // a list that did not scroll until now: the browser putting back the place it last had
+    if (scroller.scrollTop === aimed) return void (aimed = null); // toEnd's own, once: a later scroll there is someone's
+    down = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 40;
+    if (down) show(false);
+  });
+  addEventListener('scroll', () => {
+    const page = document.scrollingElement;
+    if (!scroller.offsetParent || !paged()) return;
+    down = page.scrollTop + page.clientHeight >= page.scrollHeight - 40;
+    reading = down ? null : [...list.children].find((item) => item.getBoundingClientRect().bottom > 0) ?? null;
+  });
+  new MutationObserver((changes) => {
+    changes = changes.filter((c) => !button.parentElement.contains(c.target));
+    if (!changes.length) return;
+    const added = changes.some((c) => c.target === list && c.addedNodes.length);
+    if (scroller.offsetParent && paged()) return void (added && down && document.scrollingElement.scrollTo(0, document.scrollingElement.scrollHeight));
+    if (down) toEnd();
+    else if (added) show(true);
+  }).observe(scroller, { childList: true, subtree: true, characterData: true, attributes: true });
+  new ResizeObserver(() => {
+    const now = paged();
+    if (!now && down) toEnd();
+    else if (!now && wasPaged) reading?.scrollIntoView({ block: 'start' }), show(true);
+    wasPaged = now;
+  }).observe(scroller);
+  button.addEventListener('click', () => (toEnd(), show(false), scroller.focus({ preventScroll: true })));
+}
 
 async function call(path, body) {
   const res = await fetch(api(path), body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -29,6 +179,8 @@ async function call(path, body) {
   if (!res.ok) throw new Error(data.message ?? 'That did not work. Try again.');
   return data;
 }
+// Kept in this browser for every room (`keep`, localStorage; the page works without it): the name, push to talk, the
+// answer to Transcribe my voice in rooms? and the long notices already seen. The name goes out only on what it names.
 const remember = (name) => keep('nasc-rooms-name', name) ?? '';
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 // Who the room wakes, set when it started.
@@ -48,8 +200,11 @@ let share;
 
 function home() {
   $('home').hidden = false;
+  $('home-error').after($('download'));
+  tabsNow = tabs($('home-tabs'), 'Start a room or join one', askedTab, $('top'));
+  goTo(askedTab);
   const fail = (e) => ($('home-error').textContent = e.message);
-  $('start').addEventListener('click', async () => {
+  $('start-room').addEventListener('click', async () => {
     try {
       const room = await call('', { wake: document.querySelector('input[name="wake"]:checked').value });
       location.href = `/r/${room.code}${location.search}#admin=${room.admin}`;
@@ -85,8 +240,7 @@ function addMessage(m) {
   body.className = 'body';
   body.textContent = m.text;
   li.append(who, body);
-  $('log').append(li);
-  li.scrollIntoView({ block: 'nearest' });
+  $('log').append(li); // follow() keeps it in view if the person is at the end
 }
 
 let locked = false;
@@ -108,24 +262,37 @@ function showState(state) {
   $('ended').hidden = !over;
   $('nasc-ended').hidden = !(over && HOSTED);
   if (over) $('ended').textContent = `This room has ended. ${limit.ended ?? ''}`.trim();
-  $('say').hidden = $('bring').hidden = $('lock').hidden = over; // its host can still close it
+  // A room that has ended takes nobody new and no posts; its host can still close it.
+  $('say').hidden = $('lock').hidden = $('connect').hidden = $('invite').hidden = over;
   // For a page built on this one, such as a hosted service's.
   document.dispatchEvent(new CustomEvent('nasc-rooms-state', { detail: state }));
   const list = $('chats');
   list.replaceChildren();
-  for (const c of state.chats) {
-    const li = document.createElement('li');
-    // A chat is connected once its hook has posted, at the end of its first turn. One that never is shares nothing.
-    li.textContent = `${c.name} · ${c.tool}${c.connected === false ? ' · not connected yet' : ''}${c.paused ? ' · paused' : ''}${c.wakeable === false ? ' · not woken by room messages' : ''}`;
-    list.append(li);
-  }
+  for (const c of state.chats) list.append(Object.assign(document.createElement('li'), { textContent: `${c.name} · ${c.tool}${chatNotes(c).map((n) => ` · ${n}`).join('')}` }));
+  // The same, short, over the message box on Chat, so a person typing there sees why an AI may not answer.
+  const noted = state.chats.filter((c) => chatNotes(c).length);
+  $('chat-ais').textContent = state.chats.length ? `${state.chats.length} AI ${state.chats.length === 1 ? 'chat' : 'chats'}${noted.map((c, i) => `${i ? ';' : ':'} ${c.name} · ${c.tool} ${chatNotes(c).join(', ')}`).join('')}.` : 'No AI chats yet.';
   if (state.chats.length === 0) {
     const li = document.createElement('li');
     li.className = 'none';
     li.textContent = 'No AI chats yet.';
     list.append(li);
   }
+  tabsNow.note('start', state.chats.length ? `${state.chats.length} AI` : '');
+  // Room pages following the room live, this one included. Plain text and no live region, so a screen reader is not
+  // interrupted each time it changes.
+  $('watching').textContent = `${state.watching} ${state.watching === 1 ? 'page' : 'pages'} watching`;
+  showVoice(state);
+  // Plain text, no live region, so a screen reader is not told after every clip.
+  $('notes-used').hidden = !state.voiceNotes;
+  if (state.voiceNotes) $('notes-used').textContent = notesUsed(state.voiceNotes);
 }
+// What a chat's line in the room says about it. A chat is connected once its hook has posted, at the end of its first turn;
+// one that never is shares nothing. One whose join chose so never reads what is typed here, so a person typing here
+// knows why its AI does not answer.
+const chatNotes = (c) => [c.connected === false && 'not connected yet', c.paused && 'paused', c.wakeable === false && 'not woken by room messages', c.ignorePage === true && 'does not read page messages'].filter(Boolean);
+// How much of the room's voice notes time is used, in minutes to one decimal place.
+const notesUsed = ({ used, max }) => `${+(used / 60).toFixed(1)} of ${max / 60} minutes of voice notes used.${used >= max ? ' This room has none left.' : ''}`;
 
 function ended() {
   $('ended').textContent = 'This room has ended.';
@@ -134,7 +301,9 @@ function ended() {
   $('ending').hidden = true;
   $('say').hidden = true;
   $('admin').hidden = true;
-  $('bring').hidden = true;
+  $('connect').hidden = $('invite').hidden = true;
+  $('watching').textContent = '';
+  voiceEnded();
   try {
     localStorage.removeItem(adminSlot);
   } catch {}
@@ -147,12 +316,39 @@ async function copy(from, what) {
   getSelection().selectAllChildren(from);
   const wrote = Promise.resolve().then(() => navigator.clipboard.writeText(from.textContent)).then(() => true, () => false);
   const ok = await Promise.race([wrote, new Promise((r) => setTimeout(r, 800, false))]);
-  $('copy-status').textContent = ok ? `Copied the ${what}.` : `The ${what} is selected. Copy it with Ctrl+C, or Cmd+C on a Mac.`;
-  setTimeout(() => ($('copy-status').textContent = ''), 6000);
+  const said = (function up(el) { return el.querySelector(':scope > .copied') ?? up(el.parentElement); })(from.parentElement); // the nearest copy line
+  said.textContent = ok ? `Copied the ${what}.` : `The ${what} is selected. Copy it with Ctrl+C, or Cmd+C on a Mac.`;
+  setTimeout(() => (said.textContent = ''), 6000);
 }
 
 async function room() {
   $('room').hidden = false;
+  $('terminal').before($('download'));
+  tabsNow = tabs($('room-tabs'), 'Room', askedTab, $('top'));
+  // Chat, as a messaging app: the conversation and the voice notes each keep their newest at the bottom in view.
+  follow($('log'), $('log'), $('log-new'));
+  follow($('notes'), $('notes-list'), $('notes-new'));
+  // On a narrow screen the voice notes take the conversation's place above the message box, and back. The button shows
+  // while the notes do and says where it goes: to the notes, with how many there are, or back to the chat, with how many
+  // messages came meanwhile, which a polite line also says. Hidden with the focus on it, it hands the focus to the chat.
+  let unseen = 0;
+  const notesShown = () => $('chat').classList.contains('notes-view');
+  const drawToggle = () => ($('notes-toggle').textContent = notesShown() ? `Back to chat${unseen ? `, ${unseen} new` : ''}` : `Voice notes ${$('notes-list').children.length}`);
+  const viewNotes = (on) => ($('chat').classList.toggle('notes-view', on), (unseen = 0), ($('notes-unseen').textContent = ''), drawToggle());
+  $('notes-toggle').addEventListener('click', () => viewNotes(!notesShown()));
+  new MutationObserver((changes) => {
+    if ($('chat').hidden || $('log').offsetParent) return; // the conversation shows, or Chat does not: nothing unseen here
+    unseen += changes.reduce((n, c) => n + c.addedNodes.length, 0);
+    $('notes-unseen').textContent = `${unseen} new ${unseen === 1 ? 'message' : 'messages'} in the chat.`;
+    drawToggle();
+  }).observe($('log'), { childList: true });
+  new MutationObserver(() => {
+    const had = document.activeElement === $('notes-toggle');
+    $('notes-toggle').hidden = $('notes').hidden;
+    if ($('notes').hidden && notesShown()) viewNotes(false);
+    drawToggle();
+    if (had && $('notes-toggle').hidden) $('log').focus({ preventScroll: true });
+  }).observe($('notes'), { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
   $('room-code').textContent = code;
   document.title = `Room ${code} · NASC Rooms`;
   $('name').value = remember();
@@ -162,7 +358,7 @@ async function room() {
     const first = await call(`/${code}`);
     showState(first.state);
     for (const m of first.messages) addMessage(m), (seen = m.n);
-    $('bring').open = first.state.chats.length === 0;
+    for (const n of first.notes ?? []) addNote(n);
     // A key that came with the link is kept only if the server accepts it, so a link carrying a
     // made-up key cannot push out the real one. A lock call without `on` checks the key and changes nothing.
     if (offered && offered !== admin) {
@@ -195,9 +391,14 @@ async function room() {
     li.append(name, box);
     $('join-cmds').append(li);
   }
-  $('copy-install-win').addEventListener('click', () => copy($('install-win'), 'Windows install command'));
-  $('copy-install-sh').addEventListener('click', () => copy($('install-sh'), 'Mac and Linux install command'));
-  $('copy-install').addEventListener('click', () => copy($('install'), 'npm install command'));
+  // One button per AI tool, in the order the page NASC Rooms shows on this computer lists them, each a link that carries
+  // this room's code and that tool's name and nothing else: NASC Rooms picks the tool and asks before anything joins.
+  // Only on our page and on a computer, where the downloads and installers register the link, whose command joins only on
+  // our server. Elsewhere no button can join, so the terminal way shows open.
+  if (HOSTED && desktop(navigator)) {
+    $('launch').append(...Object.entries(LAUNCH).map(([tool, label]) => Object.assign(document.createElement('a'), { className: 'button', href: `nasc-rooms://join/${code}/${tool}`, textContent: label })));
+    $('click-join').hidden = false;
+  } else $('terminal').open = true;
   // Not the access token a server of your own may take in the address: it opens the whole server, not this one room.
   $('room-link').textContent = location.origin + location.pathname;
   if (token) $('invite-how').textContent = 'To invite someone, send them this page. This server needs its access token, which the link and the invitation leave out: give it to them another way.';
@@ -208,6 +409,8 @@ async function room() {
     $('invite-how').textContent = 'This address works on this computer only. Someone on another computer needs the room on a server they can reach, opened by that address.';
     $('mail-link').hidden = true;
   }
+  // A part a link asked for, as #download or #notes, once everything around it is in, so the page can scroll that far.
+  if (askedTab && !document.getElementById(`tab-${askedTab}`)) goTo(askedTab);
   $('mail-link').addEventListener('click', () => {
     const body = [
       `Follow along in a browser: ${$('room-link').textContent}`,
@@ -231,14 +434,30 @@ async function room() {
   const events = new EventSource(api(`/${code}/events`));
   events.onmessage = (ev) => {
     const event = JSON.parse(ev.data);
+    if (event.type === 'hello') voiceHello(event);
+    if (event.type === 'signal') voiceSignal(event);
     if (event.type === 'state') showState(event.state);
-    if (event.type === 'message' && event.message.n > seen) addMessage(event.message), (seen = event.message.n);
+    // Something new on a tab not shown is counted on that tab, and said once, politely.
+    if (event.type === 'message' && event.message.n > seen) addMessage(event.message), (seen = event.message.n), tabsNow.news('chat');
+    if (event.type === 'note' && event.note.n > notesSeen) addNote(event.note), tabsNow.news('chat');
     if (event.type === 'closed') events.close(), ended();
   };
+  // A page whose feed has stopped hears neither voice going off nor anyone leaving, so it hangs up.
+  events.onerror = () => voice.mic && hangUp('Your connection to the room dropped, so you left voice. Join again once the page reconnects.');
 
+  // The name sits at the top, out of the message form, so the form checks it itself. A name changed while in voice is
+  // the name voice shows from then on.
+  $('name').addEventListener('change', () => {
+    const name = $('name').value.trim();
+    remember(name);
+    if (voice.joined && name) talk({ join: name }).catch((e) => voiceSay(e.message));
+  });
   $('say').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     $('room-error').textContent = '';
+    // The name is on Start: with none, Start opens with it focused, and the browser says what is missing.
+    if (!$('name').checkValidity()) return void (tabsNow.pick('start'), $('name').focus(), $('name').reportValidity());
+    $('log').scrollTop = $('log').scrollHeight; // to the end, where the person's own message shows
     try {
       await call(`/${code}/say`, { name: remember($('name').value.trim()), text: $('text').value, ...(admin && { admin }) });
       $('text').value = '';
@@ -254,9 +473,526 @@ async function room() {
   if (admin) {
     $('admin').hidden = false;
     $('lock').addEventListener('click', () => call(`/${code}/lock`, { admin, on: !locked }).catch(fail));
+    $('voice-switch').addEventListener('click', () => call(`/${code}/voice`, { admin, on: !voice.on }).catch(fail));
+    $('notes-switch').addEventListener('click', () => call(`/${code}/voice`, { admin, on: true, transcribe: !voice.allow }).catch(fail));
     $('close').addEventListener('click', () => call(`/${code}/close`, { admin }).catch(fail));
   }
 }
+
+// ---- Voice (experimental) ----------------------------------------------------------------------------------------
+// Browser to browser audio for up to 5 people on room pages, with no relay server. The room server passes each offer
+// and answer to the one page it is for and keeps none of them, and nothing of voice reaches the room log or an AI.
+// A page takes part by the key its feed's hello gave it, and hangs up on anyone the server's list no longer holds.
+// The address server only on the official page: elsewhere the browser offers its local addresses alone.
+const STUN = HOSTED ? [{ urls: 'stun:stun.cloudflare.com:3478' }] : [];
+// `mic` is held from the microphone's yes until the page leaves voice, `joined` once the server has taken it in.
+// `hear` says this server can make voice notes, `allow` that the host allows them, `noting` who has them on, by page id.
+// `tried`: this page joined voice, or tried to, since voice came on; `joining` while a join is on its way. `muted` is
+// Mute; with `ptt`, push to talk, the microphone is on only while Talk is `holding`.
+const voice = { me: null, key: null, on: null, max: 5, listed: new Map(), mic: null, joined: false, calls: new Map(), hear: false, allow: false, noting: new Set(), tried: false, joining: false, muted: false, ptt: keep('nasc-rooms-ptt') === 'on', holding: false };
+const BLOCKED = 'Your browser blocked the microphone. Allow it for this site in the address bar, then try again.';
+const NO_MIC = {
+  NotAllowedError: BLOCKED,
+  SecurityError: BLOCKED,
+  NotFoundError: 'No microphone was found. Connect one, then try again.',
+  NotReadableError: 'Your microphone is in use by another app. Close that app, then try again.',
+};
+const voiceSay = (text) => ($('voice-status').textContent = $('voice-line').textContent = text); // on Start, and over the box on Chat
+const talk = (body) => call(`/${code}/talk`, { key: voice.key, ...body });
+// Whether the browser asks before it gives this page the microphone. Where it cannot say, it is taken to ask.
+const micAsks = () => Promise.resolve().then(() => navigator.permissions.query({ name: 'microphone' })).then((p) => p.state !== 'granted', () => true);
+// What this tab keeps, past a reload but not past the tab: sessionStorage, or this page's memory where that is blocked.
+const tabMemory = {};
+function tabKept(slot, on) {
+  try {
+    if (on !== undefined) on ? sessionStorage.setItem(slot, '1') : sessionStorage.removeItem(slot);
+    return sessionStorage.getItem(slot) === '1';
+  } catch {
+    return (tabMemory[slot] = on ?? tabMemory[slot] ?? false);
+  }
+}
+// Leaving voice holds for this tab and this room, until the person joins again.
+const left = (out) => tabKept(`nasc-rooms-left-voice-${code}`, out);
+// This tab has had the microphone, a reload included: a browser may give it again without asking and still say it asks.
+const hadMic = (had) => tabKept('nasc-rooms-had-mic', had);
+// The person has acted for voice in this tab: answered the browser's question, or pressed Join voice, Unmute or Talk.
+// Until then the Space bar is not Talk, so push to talk cannot open a microphone that joined muted with no click.
+const armed = (on) => tabKept('nasc-rooms-armed', on);
+// The person turned Transcribe my voice off in this tab for this room: a rejoin, after a dropped feed or voice off and on,
+// leaves it off, whatever this browser's answer, as a Yes given in another tab does. Nothing else sets it.
+const notesOffHere = (off) => tabKept(`nasc-rooms-notes-off-${code}`, off);
+// How long this page has been in view, so a grant that comes while the tab is hidden does not pass for a person's answer.
+let shownMs = 0;
+let shownAt = document.hidden ? null : performance.now();
+document.addEventListener('visibilitychange', () => (document.hidden ? ((shownMs += performance.now() - (shownAt ?? performance.now())), (shownAt = null)) : (shownAt = performance.now())));
+const shownClock = () => shownMs + (shownAt === null ? 0 : performance.now() - shownAt);
+// Faster than a person can answer the browser's question: the browser gave the microphone without asking.
+const ANSWER_MS = 500;
+
+// A new feed is a new identity, so a call made under the old one is over. The old key leaves too, in case the server
+// has not yet seen the old feed close and still holds its place.
+function voiceHello({ id, key, hear }) {
+  if (voice.mic) hangUp('Your connection to the room dropped, so you left voice. Join again.');
+  if (voice.key) talk({ leave: true }).catch(() => {});
+  Object.assign(voice, { me: id, key, on: null, listed: new Map(), hear: hear === true, tried: false });
+}
+
+// Who is in voice, as the server lists them by the id of their page. Anyone who has left the list is hung up on.
+function showVoice(state) {
+  const was = voice.listed;
+  const wasOn = voice.on;
+  const [wasAllowed, wasNoting] = [voice.allow, voice.noting.has(voice.me)];
+  voice.on = Boolean(state.voice);
+  voice.max = state.voice?.max ?? voice.max;
+  voice.listed = new Map((state.voice?.people ?? []).map((p) => [p.id, p.name]));
+  voice.numbers = new Map((state.voice?.people ?? []).filter((p) => p.voice).map((p) => [p.id, p.voice])); // once a page has a note
+  voice.allow = state.voice?.transcribe === true;
+  voice.noting = new Set((state.voice?.people ?? []).filter((p) => p.transcribe).map((p) => p.id));
+  // Only a change the feed shows stops it, so a state sent just before this page's own switch went on does not.
+  if (notes.on && ((wasAllowed && !voice.allow) || (wasNoting && !voice.noting.has(voice.me)))) stopNotes('Voice notes were turned off, so nothing more is sent.');
+  // A switch turned on and straight off can reach the server in the other order: the person's choice wins.
+  if (!notes.want && voice.noting.has(voice.me)) talk({ transcribe: false }).catch(() => {});
+  const off = over ? 'This room has ended, and voice with it.' : voice.mic ? 'Voice was turned off, so the call ended.' : 'Voice is off.';
+  if (voice.mic && !voice.on) hangUp(off);
+  else if (voice.mic && was.has(voice.me) && !voice.listed.has(voice.me)) hangUp('You are no longer in voice.');
+  else if (wasOn !== null && wasOn !== voice.on) voiceSay(voice.on ? 'Voice is on.' : off);
+  for (const [id, name] of was) if (id !== voice.me && !voice.listed.has(id)) voiceDrop(id), voice.on && voiceSay(`${name} left voice.`);
+  if (wasOn) for (const [id, name] of voice.listed) if (id !== voice.me && !was.has(id)) voiceSay(`${name} joined voice.`);
+  // Voice is on for everyone the host turns it on for: the page joins by itself, from whichever tab shows, once each time
+  // voice comes on, and the browser's microphone question is the gate. A page whose person left voice, or said no to the
+  // microphone, stays out until they join again. Voice notes start with the join (joinVoice) if this browser said yes, and
+  // as the host allows them during a call; a browser with no answer yet is asked. Only the person, by turning it off in
+  // this tab, keeps a yes from starting it.
+  if (!voice.on) voice.tried = false;
+  else if (!voice.tried && !voice.joining && voice.key && !voice.mic && !left()) joinVoice(true);
+  if (voice.joined && !wasAllowed && voice.allow && !notes.answer) voiceSay(ask());
+  if (voice.joined && !wasAllowed && voice.allow && notes.answer === 'yes' && !notesOffHere() && !notes.want) wantNotes(true);
+  drawVoice();
+}
+
+// A long notice shows whole the first time this browser shows it, then starts folded to its first sentence, the rest one
+// click away under What this means. The ones seen are kept in this browser, as one list.
+function unfold(more) {
+  const seen = (keep('nasc-rooms-seen') ?? '').split(' ').filter(Boolean);
+  if (seen.includes(more)) return;
+  $(more).open = true;
+  keep('nasc-rooms-seen', [...seen, more].join(' '));
+}
+
+function drawVoice() {
+  $('voice-switch').textContent = voice.on ? 'Turn off voice' : 'Turn on voice';
+  $('voice-switch').hidden = over;
+  $('voice-off').hidden = over || voice.on || Boolean(admin);
+  $('voice').hidden = over || !voice.on;
+  $('voice-out').hidden = voice.joined;
+  $('voice-in').hidden = !voice.joined;
+  $('notes-switch').hidden = over || !voice.on || !voice.hear;
+  $('notes-switch').textContent = voice.allow ? 'Stop voice notes' : 'Allow voice notes';
+  // Asked once per browser, in voice where the host allows notes, with the notice open beside the question.
+  const asking = voice.joined && voice.allow && !notes.answer;
+  $('notes-ask').hidden = !asking;
+  $('notes-own').hidden = !voice.joined || !voice.allow || asking;
+  if (asking && !notes.asked) (notes.asked = true), ($('notes-more').open = true);
+  // On Chat, at the top of the voice notes: this page's own state, with the same switch as the box on Start, beside the
+  // notice's essential sentence.
+  $('notes-me').hidden = !voice.joined || !voice.allow;
+  $('notes-me-text').textContent = asking ? 'Transcribe my voice in rooms?' : notes.want ? 'Your voice is transcribed.' : 'Your voice is not transcribed.';
+  $('notes-me-on').textContent = asking ? 'Yes' : 'Transcribe me';
+  $('notes-me-off').textContent = asking ? 'No' : 'Stop transcribing';
+  $('notes-me-on').hidden = !asking && notes.want;
+  $('notes-me-off').hidden = !asking && !notes.want;
+  $('notes-me-what').hidden = !asking && notes.want; // what it means, beside Yes and Transcribe me, not Stop transcribing
+  $('voice-why').hidden = over || !voice.on || voice.joined; // the notice on Start, while the browser asks or the page is out
+  $('notes-notice').hidden = !voice.allow; // before the microphone question too, as notes start on with it
+  $('voice-transcribe').checked = notes.want;
+  $('voice-ptt').checked = voice.ptt;
+  $('top-voice').hidden = !voice.joined; // in the header, while this page is in voice
+  $('voice-talk').hidden = !voice.ptt;
+  $('voice-mute').hidden = voice.ptt; // push to talk is muted but while held
+  // The first time this browser shows them, so while the microphone question is up, the notices show whole.
+  if (!over && voice.on && !voice.joined) unfold('voice-more');
+  if (!over && voice.on && voice.allow) unfold('notes-more');
+  const list = $('voice-people');
+  list.replaceChildren();
+  for (const [id, name] of voice.listed) {
+    const c = voice.calls.get(id);
+    const li = document.createElement('li');
+    li.textContent = (id === voice.me ? `${name} · you` : !voice.joined ? name : c?.failed ? `${name} · could not connect` : c?.up ? name : `${name} · connecting`) + (voice.numbers?.has(id) ? ` · voice ${voice.numbers.get(id)}` : '') + (voice.noting.has(id) ? ' (transcribing)' : '');
+    list.append(li);
+  }
+  drawNotes();
+  if (!voice.listed.size) {
+    const li = document.createElement('li');
+    li.className = 'none';
+    li.textContent = 'Nobody is in voice yet.';
+    list.append(li);
+  }
+}
+
+function voiceEnded() {
+  if (voice.mic) hangUp('This room has ended, and voice with it.');
+  $('voice').hidden = $('voice-off').hidden = true;
+}
+
+// The microphone is asked for before a place is taken, so a refused prompt holds none. The newcomer calls everyone
+// already in voice, and they only answer. `auto`: the page joins by itself, as voice is on. A page the server would
+// refuse is not asked for its microphone. A page that joins by itself is unmuted only if a person could have answered
+// the browser's question; it joins muted when the browser said it would not ask, when this tab had the microphone before,
+// a reload included, or when the microphone came faster than a person can answer while the page was in view. So no
+// microphone goes live without a click. A name left empty joins as Guest.
+async function joinVoice(auto) {
+  voice.tried = true;
+  if (!isSecureContext) return voiceSay('Voice needs this page over https.');
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return voiceSay('This browser cannot make voice calls.');
+  if (auto && locked && !admin) return voiceSay('This room is locked. Only the person who started it can join voice.');
+  if (auto && voice.listed.size >= voice.max) return voiceSay(`Voice is full: ${voice.max} people are in it.`);
+  voice.joining = $('voice-join').disabled = true;
+  const before = auto && hadMic();
+  const asks = !auto || (!before && (await micAsks()));
+  voiceSay(!auto ? 'Asking for your microphone.' : asks ? 'Voice is on. Allow your microphone to join, or block it to stay out.' : 'Joining voice, muted.');
+  try {
+    const asked = shownClock();
+    voice.mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const answered = !auto || (asks && shownClock() - asked >= ANSWER_MS);
+    hadMic(true);
+    if (answered) armed(true);
+    Object.assign(voice, { muted: !answered, holding: false });
+    setMic(); // before any call carries it
+    const { peers } = await talk({ join: remember($('name').value.trim()), ...(admin && { admin }) });
+    if (!voice.mic) return void talk({ leave: true }).catch(() => {}); // hung up while the join was on its way
+    voice.joined = true;
+    drawVoice();
+    if (!auto) (voice.ptt ? $('voice-talk') : $('voice-mute')).focus(); // a page that joined by itself takes no focus
+    const noting = voice.allow && notes.answer === 'yes' && !notesOffHere();
+    voiceSay(`${voice.ptt ? 'You are in voice, with push to talk: hold Talk, or the Space bar, to speak.' : voice.muted ? 'You are in voice, muted. Press Unmute to talk.' : 'You joined voice.'}${noting ? ' Transcribe my voice is on.' : voice.allow && !notes.answer ? ` ${ask()}` : ''}`);
+    if (noting) wantNotes(true, true);
+    for (const id of peers) {
+      const c = voiceCall(id);
+      voiceSend(id, c, 'offer').catch(() => (voiceDrop(id, c), drawVoice()));
+    }
+  } catch (e) {
+    // A no to the microphone holds as leaving does, so the page does not ask again by itself.
+    const no = e instanceof DOMException && NO_MIC[e.name] === BLOCKED;
+    if (no) left(true);
+    const why = no && auto ? 'You stayed out of voice, as the microphone was not allowed. To join, press Join voice.' : e instanceof DOMException ? NO_MIC[e.name] ?? 'Your microphone could not start. Try again.' : e.message;
+    hangUp(why);
+  } finally {
+    voice.joining = $('voice-join').disabled = false;
+  }
+}
+
+// One call per other person, with this page's microphone added first, so the audio goes both ways.
+function voiceCall(id) {
+  const pc = new RTCPeerConnection({ iceServers: STUN });
+  for (const track of voice.mic.getTracks()) pc.addTrack(track, voice.mic);
+  const c = { pc, audio: new Audio(), timer: 0, up: false, failed: false };
+  pc.ontrack = (ev) => {
+    c.audio.srcObject = ev.streams[0];
+    c.audio.play().catch(() => {});
+  };
+  pc.onconnectionstatechange = () => {
+    c.up ||= pc.connectionState === 'connected';
+    pc.connectionState === 'failed' ? unreachable(id) : drawVoice();
+  };
+  voice.calls.set(id, c);
+  return c;
+}
+
+// Waits up to 3 seconds for the browser to find its addresses, then sends the whole description with whatever it
+// found, as one offer or answer. The 20 seconds to connect start once it is sent.
+async function voiceSend(id, c, kind) {
+  await c.pc.setLocalDescription(kind === 'offer' ? await c.pc.createOffer() : await c.pc.createAnswer());
+  if (c.pc.iceGatheringState !== 'complete')
+    await new Promise((done) => {
+      setTimeout(done, 3000);
+      c.pc.addEventListener('icegatheringstatechange', () => c.pc.iceGatheringState === 'complete' && done());
+    });
+  if (voice.calls.get(id) !== c) return; // hung up meanwhile
+  await talk({ to: id, kind, sdp: c.pc.localDescription.sdp });
+  if (voice.calls.get(id) === c) c.timer = setTimeout(() => !c.up && unreachable(id), 20_000);
+}
+
+// An offer from a newcomer, or the answer to this page's own. Taken while this page's own join is still on its way,
+// as the feed can be faster; a second offer from someone already in a call with this page is ignored.
+async function voiceSignal({ from, kind, sdp }) {
+  if (!voice.mic) return;
+  let c = voice.calls.get(from);
+  try {
+    if (kind === 'offer') {
+      if (c) return;
+      c = voiceCall(from);
+      await c.pc.setRemoteDescription({ type: 'offer', sdp });
+      await voiceSend(from, c, 'answer');
+    } else if (c?.pc.signalingState === 'have-local-offer') {
+      await c.pc.setRemoteDescription({ type: 'answer', sdp });
+    }
+  } catch {
+    voiceDrop(from, c);
+    drawVoice();
+  }
+}
+
+function unreachable(id) {
+  const c = voice.calls.get(id);
+  if (!c || c.failed) return;
+  c.failed = true;
+  clearTimeout(c.timer);
+  c.pc.close();
+  voiceSay(`Could not reach ${voice.listed.get(id) ?? 'someone in voice'}. A network between you probably blocks direct calls, as many work, school, hotel and mobile networks do. Voice has no relay server yet, so it cannot get around that.`);
+  drawVoice();
+}
+
+// `only`, when given, is the call to drop, so a late failure of an old call never ends a newer one to the same person.
+function voiceDrop(id, only) {
+  const c = voice.calls.get(id);
+  if (!c || (only && c !== only)) return;
+  clearTimeout(c.timer);
+  c.pc.close();
+  c.audio.srcObject = null;
+  voice.calls.delete(id);
+}
+
+// Ends every call and gives the microphone back, so the browser shows it in use no more.
+function hangUp(message) {
+  stopNotes();
+  const focused = [$('voice-in'), $('top-voice')].some((part) => part.contains(document.activeElement));
+  for (const id of [...voice.calls.keys()]) voiceDrop(id);
+  for (const track of voice.mic?.getTracks() ?? []) track.stop();
+  Object.assign(voice, { mic: null, joined: false, muted: false, holding: false });
+  setMic();
+  drawVoice();
+  // Mute or Leave had the focus, and is hidden now: Join voice where it shows, or else the tab shown, never the page.
+  if (focused) ($('voice-join').offsetParent ? $('voice-join') : document.querySelector('[role="tab"][aria-selected="true"]'))?.focus();
+  voiceSay(message);
+}
+
+// Mute and push to talk stay on this page: the microphone's track is turned off, and nobody else is told. The track
+// carries sound unless muted, and with push to talk only while Talk is held. A voice note clip is wholly muted or not, so
+// one starts at each change: a clip made while muted is dropped, and so is one that Mute ends, as before; one that
+// letting go of Talk ends is kept, so a phrase said while holding Talk is a clip of its own.
+function setMic() {
+  const track = voice.mic?.getAudioTracks()[0];
+  const on = voice.ptt ? voice.holding : !voice.muted;
+  if (track && track.enabled !== on) {
+    track.enabled = on;
+    if (notes.clip && !on && !voice.ptt) notes.clip.muted = true;
+    if (notes.on) cut();
+  }
+  $('voice-mute').textContent = voice.muted ? 'Unmute' : 'Mute';
+  $('voice-talk').setAttribute('aria-pressed', String(voice.holding));
+}
+function hold(on) {
+  if (voice.holding === on || (on && (!voice.ptt || !voice.joined))) return;
+  voice.holding = on;
+  setMic();
+}
+
+$('voice-join').addEventListener('click', () => (left(false), joinVoice(false)));
+$('voice-mute').addEventListener('click', () => ((voice.muted = !voice.muted) || armed(true), setMic(), voiceSay(voice.muted ? 'You are muted.' : 'Your microphone is on.')));
+$('voice-leave').addEventListener('click', () => {
+  left(true);
+  talk({ leave: true }).catch(() => {});
+  hangUp('You left voice. This page stays out until you join again.');
+  $('voice-join').focus();
+});
+$('voice-ptt').addEventListener('change', () => {
+  voice.ptt = $('voice-ptt').checked;
+  keep('nasc-rooms-ptt', voice.ptt ? 'on' : 'off');
+  voice.holding = false;
+  setMic();
+  drawVoice();
+  voiceSay(voice.ptt ? 'Push to talk is on: hold Talk, or the Space bar, to speak.' : `Push to talk is off. ${voice.muted ? 'You are muted.' : 'Your microphone is on.'}`);
+});
+// Talk holds while pressed, by mouse, touch or pen, even when the pointer slides off it; Space or Enter on it; or the
+// Space bar anywhere it types nothing and presses no other control. Anything that could lose the key's release lets go.
+const talkButton = $('voice-talk');
+talkButton.addEventListener('pointerdown', (ev) => ev.button || (talkButton.setPointerCapture(ev.pointerId), armed(true), hold(true)));
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) talkButton.addEventListener(type, () => hold(false));
+talkButton.addEventListener('contextmenu', (ev) => ev.preventDefault()); // a long press holds, and opens no menu
+// A click with no press behind it, as a screen reader sends, cannot be held: it turns Talk on, and the next one off.
+talkButton.addEventListener('click', (ev) => ev.detail === 0 && (armed(true), hold(!voice.holding)));
+// Space or Enter on Talk itself; the Space bar only where nothing has the focus, once the person has acted for voice in
+// this tab. Anywhere else, a tab's section, a field or another control, Space does what it always does.
+const talkKey = (ev, at = document.activeElement) => (at === talkButton ? ev.key === ' ' || ev.key === 'Enter' : ev.key === ' ' && (!at || at === document.body) && armed());
+addEventListener('keydown', (ev) => {
+  if (!voice.ptt || !voice.joined || !talkKey(ev)) return;
+  ev.preventDefault(); // no scroll, and no click
+  if (ev.target === talkButton || document.activeElement === talkButton) armed(true);
+  if (!ev.repeat) hold(true);
+});
+addEventListener('keyup', (ev) => voice.holding && (ev.key === ' ' || ev.key === 'Enter') && (ev.preventDefault(), hold(false)));
+addEventListener('blur', () => hold(false));
+document.addEventListener('visibilitychange', () => document.hidden && hold(false));
+// A closing tab says it is leaving. The server also takes a page out of voice when its feed ends.
+addEventListener('pagehide', () => voice.joined && fetch(api(`/${code}/talk`), { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: voice.key, leave: true }) }));
+
+// Voice notes: this page's own microphone, recorded in clips that each stop and start the recorder, since a piece of a
+// running recording cannot be read alone. A clip ends after about 0.7 seconds without speech, or at 15 seconds, and one
+// with no speech, or made while muted (mute only turns the track off), is dropped. Clips go to the server one at a time.
+// `want` is what the box shows; `on` is the recording, which starts once the server took the choice. `answer`: this
+// browser's one answer to Transcribe my voice in rooms?, yes or no, kept for every room, or null until it is given, and
+// until then nothing is sent. An earlier stored off is a no, and an on a yes. `asked`: the question has shown on this page.
+const notes = { want: false, on: false, answer: { yes: 'yes', on: 'yes', no: 'no', off: 'no' }[keep('nasc-rooms-notes')] ?? null, asked: false, clip: null, tick: 0, ctx: null, queue: [], sending: false };
+if (notes.answer) keep('nasc-rooms-notes', notes.answer);
+// Where to answer, beside what it means: on a screen narrower than room.css's 43rem, Chat's notes are behind a button.
+const ask = () => `Voice notes are on in this room: answer Transcribe my voice in rooms, Yes or No, under your voice controls on Start or at the top of the voice notes on Chat${window.matchMedia?.('(min-width: 43rem)')?.matches ?? true ? '' : ', behind its Voice notes button'}.`;
+const CLIP_TYPE = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((t) => window.MediaRecorder?.isTypeSupported(t));
+
+function record() {
+  const rec = new MediaRecorder(voice.mic, { ...(CLIP_TYPE && { mimeType: CLIP_TYPE }), audioBitsPerSecond: 24_000 });
+  const clip = { rec, start: Date.now(), spoke: 0, muted: !voice.mic.getAudioTracks()[0]?.enabled, parts: [] };
+  rec.ondataavailable = (ev) => clip.parts.push(ev.data);
+  rec.onstop = () => {
+    const blob = new Blob(clip.parts, { type: rec.mimeType });
+    if (notes.on && clip.spoke && !clip.muted && blob.size) sendClip(blob);
+  };
+  rec.start();
+  return clip;
+}
+// Ends the clip being recorded, which is sent if it holds speech and was not muted, and starts the next.
+function cut() {
+  notes.clip.rec.stop();
+  notes.clip = record();
+}
+
+function startNotes() {
+  notes.ctx = new AudioContext();
+  notes.ctx.resume().catch(() => {});
+  const level = notes.ctx.createAnalyser();
+  notes.ctx.createMediaStreamSource(voice.mic).connect(level);
+  const wave = new Float32Array(level.fftSize);
+  notes.clip = record();
+  notes.on = true;
+  notes.tick = setInterval(() => {
+    const clip = notes.clip;
+    const t = Date.now();
+    level.getFloatTimeDomainData(wave);
+    if (!voice.mic?.getAudioTracks()[0]?.enabled) clip.muted = true;
+    else if (Math.hypot(...wave) / Math.sqrt(wave.length) > 0.02) clip.spoke = t;
+    if (t - (clip.spoke || clip.start) >= 700 || t - clip.start >= 15_000) cut();
+  }, 100);
+}
+
+function stopNotes(message) {
+  notes.want = notes.on = false;
+  clearInterval(notes.tick);
+  if (notes.clip?.rec.state === 'recording') notes.clip.rec.stop();
+  notes.ctx?.close().catch(() => {});
+  Object.assign(notes, { clip: null, ctx: null, queue: [] });
+  if (message) voiceSay(message);
+  drawVoice();
+}
+
+const base64 = (blob) =>
+  new Promise((done) => {
+    const reader = new FileReader();
+    reader.onload = () => done(String(reader.result).split(',')[1] ?? '');
+    reader.readAsDataURL(blob);
+  });
+
+// A refusal, such as a busy speech model or the room's minutes used up, stops the sending, with its reason in one line.
+async function sendClip(blob) {
+  notes.queue.push(blob);
+  if (notes.sending) return;
+  notes.sending = true;
+  try {
+    while (notes.on && notes.queue.length) {
+      const audio = await base64(notes.queue.shift());
+      if (notes.on) await call(`/${code}/hear`, { key: voice.key, audio });
+    }
+  } catch (e) {
+    if (notes.on) talk({ transcribe: false }).catch(() => {}), stopNotes(`${e.message} Transcribe my voice is off.`);
+  } finally {
+    notes.sending = false;
+  }
+}
+
+// Turns this page's voice notes on or off: by the answer or the box, and on by itself when the page joins voice where the
+// host allows them, if this browser's answer is yes. `quiet`: the line that says so was said already.
+async function wantNotes(on, quiet) {
+  notes.want = on;
+  if (!on) return talk({ transcribe: false }).catch(() => {}), stopNotes('Transcribe my voice is off. Nothing more is sent.');
+  if (!window.MediaRecorder || !window.AudioContext) return stopNotes('This browser cannot record voice notes.');
+  drawVoice();
+  try {
+    await talk({ transcribe: true });
+    // While the server answered: the host stopped notes, so it is off; or it was turned off, or the page left voice.
+    if (!voice.allow) notes.want = false;
+    if (!notes.want || notes.on || !voice.mic || !voice.joined) return void drawVoice();
+    startNotes();
+    if (!quiet) voiceSay('Transcribe my voice is on.');
+  } catch (e) {
+    if (!notes.want) return;
+    talk({ transcribe: false }).catch(() => {});
+    stopNotes(e instanceof DOMException ? 'This browser could not record voice notes.' : e.message);
+  }
+}
+// The answer, Yes or No to the question or the box either way, is kept in this browser for every room. Answered at the
+// question, which then goes, the focus moves to the box that takes its place.
+function answerNotes(yes) {
+  notes.answer = yes ? 'yes' : 'no';
+  keep('nasc-rooms-notes', notes.answer);
+  notesOffHere(!yes);
+  wantNotes(yes);
+}
+// The answer changed in another tab of this browser: a No turns transcription off here at once; a Yes turns it on here too,
+// in voice where the host allows notes, unless the person turned it off in this tab.
+addEventListener('storage', (ev) => {
+  if (ev.key !== 'nasc-rooms-notes') return;
+  notes.answer = { yes: 'yes', no: 'no' }[ev.newValue] ?? null;
+  if (notes.answer !== 'yes' && notes.want) return talk({ transcribe: false }).catch(() => {}), stopNotes('Transcribe my voice was turned off in another tab of this browser, so nothing more is sent.');
+  if (notes.answer === 'yes' && voice.joined && voice.allow && !notes.want && !notesOffHere()) return void wantNotes(true);
+  drawVoice();
+});
+$('voice-transcribe').addEventListener('change', () => answerNotes($('voice-transcribe').checked));
+for (const [id, yes] of [['notes-yes', true], ['notes-no', false]]) $(id).addEventListener('click', () => (answerNotes(yes), $('voice-transcribe').focus()));
+// The same answer on Chat, Yes or No, or Start or Stop; the focus goes to the button that undoes it.
+$('notes-me-on').addEventListener('click', () => (answerNotes(true), $('notes-me-off').focus()));
+$('notes-me-off').addEventListener('click', () => (answerNotes(false), $('notes-me-on').focus()));
+
+// Anyone with the room code reads the notes here, in or out of the call, while the host allows them and after: on Chat,
+// beside the conversation, shown while the host allows them or there are some.
+let notesSeen = 0;
+function addNote(n) {
+  const li = document.createElement('li');
+  const who = document.createElement('div');
+  who.className = 'who';
+  const when = document.createElement('time');
+  when.className = 'when';
+  when.dateTime = new Date(n.at).toISOString();
+  when.textContent = clock(n.at);
+  // The number a person can give their AI, read out as "note 12". Copy puts "voice note 12" on the clipboard for that.
+  const num = document.createElement('span');
+  num.className = 'num';
+  const said = document.createElement('span');
+  said.className = 'sr';
+  said.textContent = 'note ';
+  num.append(said, String(n.n));
+  const copyIt = document.createElement('button');
+  copyIt.type = 'button';
+  copyIt.className = 'plain';
+  copyIt.textContent = 'Copy';
+  copyIt.setAttribute('aria-label', `Copy voice note ${n.n}`);
+  copyIt.addEventListener('click', () =>
+    Promise.resolve().then(() => navigator.clipboard.writeText(`voice note ${n.n}`)).then(
+      () => `Copied "voice note ${n.n}". Paste it in your chat to point your AI at that note.`,
+      () => `Could not copy. Type "voice note ${n.n}" in your chat.`,
+    ).then((said) => (($('notes-copied').textContent = said), setTimeout(() => ($('notes-copied').textContent = ''), 6000))));
+  // The voice number marks the page whose microphone it came from, which a name typed twice or changed does not.
+  who.append(num, ' ', when, ' ', n.from, ...(n.voice ? [Object.assign(document.createElement('span'), { className: 'voice', textContent: `voice ${n.voice}` })] : []), copyIt);
+  const body = document.createElement('p');
+  body.className = 'body';
+  body.textContent = n.text;
+  li.append(who, body);
+  $('notes-list').append(li);
+  notesSeen = n.n;
+  drawNotes();
+}
+function drawNotes() {
+  $('notes').hidden = !notesSeen && !voice.allow;
+  $('notes-none').hidden = notesSeen > 0;
+}
+// ---- End of voice ------------------------------------------------------------------------------------------------
 
 // Reporting a problem: our email, on the official server only. The draft takes the browser's name and nothing else,
 // so no room code, key or message can get into it.
@@ -266,5 +1002,10 @@ if (HOSTED) {
   $('report-mail').hidden = false;
   $('nasc-pitch').hidden = false;
 }
+
+// The install lines are in Download, on both pages.
+$('copy-install-win').addEventListener('click', () => copy($('install-win'), 'Windows install command'));
+$('copy-install-sh').addEventListener('click', () => copy($('install-sh'), 'Mac and Linux install command'));
+$('copy-install').addEventListener('click', () => copy($('install'), 'npm install command'));
 
 code ? room() : home();

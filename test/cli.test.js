@@ -10,7 +10,7 @@ import { createServer, request } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { createApp } from '../src/server.js';
 import { VERSION } from '../src/version.js';
-import { sleep, until } from './helpers.js';
+import { pageAt, sleep, until } from './helpers.js';
 
 // On a Mac the temp folder is reached through a link (/var is /private/var), and a command started in
 // a folder there sees the real spelling. The folders here are made under the real one, so both agree.
@@ -35,7 +35,8 @@ const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 // Stand-ins for Claude Code, Codex, OpenCode, Copilot and Devin. Each writes down the first prompt it was
 // given (and Claude Code's settings and room connection, OpenCode's arguments and environment, or
 // Copilot's arguments, hooks, extensions and room connection) under the name it joined as, then runs
-// until NAME.stop appears or two minutes pass, or quits at once with STANDIN_EXIT. None runs a closing hook, like a tool
+// until NAME.stop appears or two minutes pass, or quits at once with STANDIN_EXIT, after a second of reading its input
+// with STANDIN_STDIN. None runs a closing hook, like a tool
 // that was killed, and Copilot's runs no extension. With STANDIN_DIR set, it first notes there where it
 // ran, what that folder held and its arguments, for a folder that is deleted when the chat closes.
 const bin = mkdtempSync(join(tmpdir(), 'nasc-rooms-bin-'));
@@ -75,6 +76,14 @@ if (existsSync('.devin')) {
   for (const f of ['config.local.json', 'mcp_config.local.json']) copyFileSync(join('.devin', f), name + '.' + f);
   writeFileSync(name + '.devin.json', JSON.stringify({ args, mode: process.env.DEVIN_PERMISSION_MODE ?? null })); // last, so a test that sees it finds the rest
 }
+// With STANDIN_STDIN, what reached its input in its first second, as NAME.stdin.
+if (process.env.STANDIN_STDIN) {
+  let typed = '';
+  process.stdin.on('data', (d) => (typed += d));
+  await new Promise((r) => setTimeout(r, 1000));
+  process.stdin.destroy();
+  writeFileSync(name + '.stdin', typed);
+}
 if (process.env.STANDIN_EXIT) process.exit(1);
 // Two minutes at most, so a test that fails before it writes NAME.stop does not hold the whole run open.
 const end = Date.now() + 120_000;
@@ -94,8 +103,8 @@ writeFileSync(join(bin, 'npm.cmd'), '@node "%~dp0node_modules\\npm\\bin\\npm-cli
 writeFileSync(join(bin, 'npm'), '#!/bin/sh\nexec node "$(dirname "$0")/node_modules/npm/bin/npm-cli.js" "$@"\n');
 chmodSync(join(bin, 'npm'), 0o755);
 const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path');
-// The allow rules for the room's own four tools, as Claude Code and Devin CLI spell them.
-const ROOM_RULES = ['room_read', 'room_say', 'room_pause', 'room_leave'].map((t) => `mcp__nascrooms__${t}`);
+// The allow rules for the room's own five tools, as Claude Code and Devin CLI spell them.
+const ROOM_RULES = ['room_read', 'room_say', 'room_pause', 'room_leave', 'room_voice'].map((t) => `mcp__nascrooms__${t}`);
 
 // Runs the command with the stand-ins first on the path. `ended` resolves with its exit code and
 // output. An env value of null removes it. NASC_ROOMS_POLICY stands in for Windows PowerShell's answer in check.
@@ -112,11 +121,14 @@ const command = (args, { home, dir, env = {} }) => {
 };
 // The command with nothing after it, as a person at a keyboard gets it. The guide runs only in a terminal,
 // so this says there is one, and types each answer when a question is waiting. `ended` is as above. Once the
-// output matches `endOn`, the input ends, as a desktop join run by the guide waits for.
-const guided = (answers, { home, dir, env = {}, args = [], timeout, endOn }) => {
+// output matches `endOn`, the input ends, as a desktop join run by the guide waits for. `early` is typed at once,
+// before any question. The promise also holds the `child` and its `output` so far, for a test that types between questions.
+const guided = (answers, { home, dir, env = {}, args = [], timeout, endOn, early }) => {
   const e = { ...terminal, NASC_ROOMS_SERVER: NOWHERE, NASC_ROOMS_TABS: 'off', NASC_ROOMS_POLICY: 'RemoteSigned', NASC_ROOMS_HOME: home, [pathKey]: bin + delimiter + process.env[pathKey], ...env };
+  for (const k of Object.keys(e)) if (e[k] === null) delete e[k];
   const asTerminal = `process.stdin.isTTY = process.stdout.isTTY = true; await import(${JSON.stringify(pathToFileURL(cli).href)});`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', asTerminal, 'nasc-rooms', ...args], { cwd: dir, env: e, timeout });
+  if (early) child.stdin.write(early);
   const left = [...answers];
   let out = '';
   let asked = 0;
@@ -130,7 +142,7 @@ const guided = (answers, { home, dir, env = {}, args = [], timeout, endOn }) => 
     if (endOn?.test(out)) child.stdin.end();
   });
   child.stderr.on('data', (d) => (out += d));
-  return new Promise((done) => child.on('exit', (status) => done({ status, out })));
+  return Object.assign(new Promise((done) => child.on('exit', (status) => done({ status, out }))), { child, output: () => out });
 };
 
 // A port nothing listens on, for a server the command starts itself.
@@ -1164,8 +1176,8 @@ test('a Codex join: one per folder while it runs, its chat takes its record, and
     assert.equal(existsSync(join(dir, '.codex')), false); // the folder is as it was
     assert.deepEqual(readdirSync(join(home, 'launch')), []);
     // The room entry and nothing beside it: no file reader, since a woken turn reads only its room, and no web search
-    // setting. Codex sees only the room's own four tools.
-    assert.ok(written.endsWith('enabled_tools = ["room_read","room_say","room_pause","room_leave"]\ndefault_tools_approval_mode = "approve"\n') && !/mcp_servers\.(?!nascrooms\])/.test(written), written);
+    // setting. Codex sees only the room's own five tools.
+    assert.ok(written.endsWith('enabled_tools = ["room_read","room_say","room_pause","room_leave","room_voice"]\ndefault_tools_approval_mode = "approve"\n') && !/mcp_servers\.(?!nascrooms\])/.test(written), written);
     assert.ok(written.startsWith('# nasc-rooms (added by nasc-rooms join)\n[mcp_servers.nascrooms]\n'), written);
     // The first prompt says what a woken turn does: show what was said, word for word.
     assert.match(samPrompt, /When a room message wakes this chat, call room_read, then reply with exactly the text between its two lines of equals signs, word for word, and nothing else, so your person sees what was said\. That reply is not shared\./);
@@ -1381,7 +1393,7 @@ test('a Copilot join: in the room before the tool starts, hooks, extension and r
     const prompt = readFileSync(join(dir, 'Pat.prompt'), 'utf8');
     assert.deepEqual(args.slice(-3), ['--experimental', '-i', prompt]); // Copilot loads extensions only with this
     // The room's own tools run without asking each time, by name, and no other tool the server offers.
-    assert.deepEqual(args.slice(0, 8), ['room_read', 'room_say', 'room_pause', 'room_leave'].flatMap((t) => ['--allow-tool', `nascrooms(${t})`]));
+    assert.deepEqual(args.slice(0, 10), ['room_read', 'room_say', 'room_pause', 'room_leave', 'room_voice'].flatMap((t) => ['--allow-tool', `nascrooms(${t})`]));
     assert.match(prompt, /When a room message wakes this chat, call room_read, then reply with exactly the text between its two lines of equals signs/);
     assert.doesNotMatch(prompt, /Room messages do not wake this chat/);
     assert.doesNotMatch(prompt, /[a-f0-9]{32}/); // the key rides in a header on the room connection
@@ -1648,6 +1660,80 @@ test('nasc-rooms start --post stops before any chat opens when the server makes 
     assert.match(joined.out, /Room ABCD2345EFGH at http:\/\/127\.0\.0\.1:\d+ answered the join as a room that shares everything, not as it said before, so no chat was opened\./);
     assert.deepEqual(asked.slice(-2), ['join', 'leave']);
     assert.equal(existsSync(join(dir, 'Kim.prompt')), false);
+  } finally {
+    old.close();
+    old.closeAllConnections();
+  }
+});
+
+test('--ignore-page: the join asks the room to keep page messages from its chat, says so, carries it to every tool picked, and is in the help', async () => {
+  await withServer(async ({ base, rooms, home, dir, code }) => {
+    // While the tool runs, its seat holds the choice; a join without the flag is as before.
+    const seated = async (name, more) => {
+      const child = command(['join', code, '--tool', 'claude,codex', '--server', base, '--name', name, ...more], { home, dir });
+      await until(() => existsSync(join(dir, `${name}.prompt`)));
+      const seat = [...rooms.get(code).chats.values()].find((c) => c.name === name).ignorePage;
+      writeFileSync(join(dir, `${name}.stop`), '');
+      return { seat, ...(await child.ended) };
+    };
+    const ivy = await seated('Ivy', ['--ignore-page']);
+    assert.equal(ivy.status, 0, ivy.out);
+    assert.equal(ivy.seat, true);
+    const said = "Your AI reads only what joined chats post and the room server's own notices: a message typed on the room page never reaches it through the room and never wakes it. The room page says so beside your chat.";
+    assert.ok(ivy.out.includes(said), ivy.out);
+    // The second tool picked gets the same choice, in the line printed for it.
+    assert.ok(ivy.out.includes(`type: ${ME} join ${code} --server ${base} --tool codex --ignore-page\n`), ivy.out);
+    const lee = await seated('Lee', []);
+    assert.deepEqual([lee.status, lee.seat, lee.out.includes(said), lee.out.includes(`--tool codex\n`)], [0, undefined, false, true], lee.out);
+    // A start's line for another tool on this computer carries it too.
+    const ray = await command(['start', '--tool', 'claude', '--server', base, '--name', 'Ray', '--ignore-page'], { home, dir, env: { STANDIN_EXIT: '1' } }).ended;
+    assert.equal(ray.status, 0, ray.out);
+    assert.ok(ray.out.includes(`open another terminal and type: ${ME} join --ignore-page (no code needed here).\n`), ray.out);
+    // In an AI's own shell the line for the person keeps it.
+    const ai = await command(['join', code, '--server', base, '--tool', 'claude', '--ignore-page'], { home, dir, env: { CLAUDECODE: '1' } }).ended;
+    assert.equal(ai.status, 1);
+    assert.ok(ai.out.includes(`${ME} join ${code} --server ${base} --tool claude --ignore-page`), ai.out);
+    // The help names it, under join, which start shares.
+    const help = run(home, 'help').stdout;
+    assert.ok(help.includes('[--guest] [--app] [--ignore-page]\n') && help.includes('--ignore-page: room_read gives your AI only what joined\n'), help);
+  });
+});
+
+test('--ignore-page on a server that cannot keep it stops before any chat opens and puts back what it made; without the flag that server joins as before', async () => {
+  // A server older than the choice: it takes the join and its reply never says the choice was kept.
+  const asked = [];
+  let sent;
+  const old = createServer(async (req, res) => {
+    let text = '';
+    for await (const d of req) text += d;
+    const action = req.url.split('/').pop();
+    asked.push(action);
+    if (action === 'join') sent = JSON.parse(text);
+    const made = req.url === '/api/rooms';
+    const body = made ? { code: 'ABCD2345EFGH', admin: 'a'.repeat(32) } : action === 'join' ? { room: 'ABCD2345EFGH', key: 'b'.repeat(32), name: 'Kim', wake: 'everyone', version: '0.1.5' } : { ok: true };
+    res.writeHead(made || action === 'join' ? 201 : 200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+  });
+  await new Promise((done) => old.listen(0, '127.0.0.1', done));
+  try {
+    const home = mkdtempSync(join(tmpdir(), 'nasc-rooms-home-'));
+    const dir = mkdtempSync(join(tmpdir(), 'nasc-rooms-dir-'));
+    const server = `http://127.0.0.1:${old.address().port}`;
+    const line = `The room server at ${server} cannot keep messages typed on the room page from your AI (--ignore-page), so no chat was opened. Join without --ignore-page, or use another server.`;
+    const joined = await command(['join', 'ABCD2345EFGH', '--tool', 'claude', '--server', server, '--name', 'Kim', '--ignore-page'], { home, dir }).ended;
+    assert.equal(joined.status, 1, joined.out);
+    assert.ok(joined.out.includes(line), joined.out);
+    assert.deepEqual([asked, sent.ignorePage], [['ABCD2345EFGH', 'join', 'leave'], true]); // the seat it was given goes
+    asked.length = 0;
+    const made = await command(['start', '--tool', 'claude', '--server', server, '--name', 'Kim', '--ignore-page'], { home, dir }).ended;
+    assert.equal(made.status, 1, made.out);
+    assert.ok(made.out.includes(line), made.out);
+    assert.deepEqual(asked, ['healthz', 'healthz', 'rooms', 'join', 'leave', 'close']); // and the room it made
+    assert.deepEqual([readdirSync(dir), existsSync(join(home, 'last.json'))], [[], false]); // no tool opened, nothing noted
+    // Without the flag nothing about it is sent, and that server's join goes ahead as it always did.
+    asked.length = 0;
+    const plain = await command(['join', 'ABCD2345EFGH', '--tool', 'claude', '--server', server, '--name', 'Kim'], { home, dir, env: { STANDIN_EXIT: '1' } }).ended;
+    assert.equal(plain.status, 0, plain.out);
+    assert.deepEqual([asked.slice(0, 2), 'ignorePage' in sent, existsSync(join(dir, 'Kim.prompt'))], [['ABCD2345EFGH', 'join'], false, true]);
   } finally {
     old.close();
     old.closeAllConnections();
@@ -1937,10 +2023,10 @@ test('a person who adds a tool to an open room is then asked which tool', async 
 
 // A desktop join typed by a person at a terminal, with Codex's settings in `codexHome`, a folder of the test's
 // own: no test reads the real one. `screen` is what the terminal shows now.
-const desktopJoin = ({ base, home, dir, code }, name, codexHome) => {
+const desktopJoin = ({ base, home, dir, code }, name, codexHome, more = []) => {
   const e = { ...terminal, NASC_ROOMS_SERVER: NOWHERE, NASC_ROOMS_TABS: 'off', NASC_ROOMS_HOME: home, NO_COLOR: '1', CODEX_HOME: codexHome, [pathKey]: bin + delimiter + process.env[pathKey] };
   const asTerminal = `process.stdin.isTTY = process.stdout.isTTY = true; await import(${JSON.stringify(pathToFileURL(cli).href)});`;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', asTerminal, 'nasc-rooms', 'join', code, '--server', base, '--name', name, '--app'], { cwd: dir, env: e, timeout: 60000 });
+  const child = spawn(process.execPath, ['--input-type=module', '-e', asTerminal, 'nasc-rooms', 'join', code, '--server', base, '--name', name, '--app', ...more], { cwd: dir, env: e, timeout: 60000 });
   let out = '';
   child.stdout.on('data', (d) => (out += d));
   child.stderr.on('data', (d) => (out += d));
@@ -1974,6 +2060,23 @@ test('a desktop join shows a person its room, kept current, and a key adds a too
     }
     assert.equal(await ended, 0, out());
     assert.equal(existsSync(join(dir, '.codex')), false);
+  });
+});
+
+test('a desktop join with --ignore-page holds a seat with it, says so, and its add-a-tool key gives the line with the same choice', async () => {
+  await withServer(async (room) => {
+    const { base, rooms, code } = room;
+    const { child, out, screen, ended } = desktopJoin(room, 'Ivy', mkdtempSync(join(tmpdir(), 'nasc-rooms-codex-')), ['--ignore-page']);
+    try {
+      await until(() => /Ivy +Codex, not connected yet/.test(screen()));
+      assert.deepEqual([...rooms.get(code).chats.values()].map((c) => c.ignorePage), [true]);
+      assert.ok(out().includes('Your AI reads only what joined chats post'), out());
+      child.stdin.write('a');
+      await until(() => screen().includes(`type: ${ME} join ${code} --server ${base} --ignore-page`));
+    } finally {
+      child.stdin.write('\x03');
+    }
+    assert.equal(await ended, 0, out());
   });
 });
 
@@ -2034,5 +2137,236 @@ test('a desktop join opens the chat only once Codex trusts the folder\'s four ho
     }
     assert.equal(await cy.ended, 0, cy.out());
     assert.doesNotMatch(cy.out(), /first trust/);
+  });
+});
+
+// The lines nasc-rooms open stops with are fixed, so none repeats any of a link, which whoever sent it wrote.
+const NOT_A_LINK = 'NASC Rooms: this is not a room link NASC Rooms can open, so nothing was joined.';
+
+test('nasc-rooms open takes nothing, one nasc-rooms://join/CODE link, with one tool of its own after the code or none, or nasc-rooms://open, refuses the rest with one fixed line, and writes nothing', async () => {
+  const home = join(mkdtempSync(join(tmpdir(), 'nasc-rooms-home-')), 'none'); // not made yet, and a refusal must not make it
+  const dir = mkdtempSync(join(tmpdir(), 'nasc-rooms-dir-'));
+  const open = (...words) => command(['open', ...words], { home, dir, env: { NASC_ROOMS_TEST_OPEN_SERVER: 'http://127.0.0.1:9' } }).ended;
+  // Taken: nothing, or the scheme and join in any case, the code in either, one slash at the end or none, after the
+  // Windows registered command's --hidden or not, and after the code one of the program's own tool names, exactly as it
+  // writes it, or none: the whole link is one word, as the Windows command's "%1", the Mac app and the Linux desktop file's
+  // %u all hand it over. With no terminal, as a link starts it, it goes on to show its page; here, with no browser
+  // (NASC_ROOMS_TABS=off and no file in its place), it goes no further than the line to type.
+  for (const words of [[], ['nasc-rooms://join/ABCD2345EFGH'], ['NASC-ROOMS://JOIN/abcd2345efgh/'], ['Nasc-Rooms://Join/AbCd2345EfGh'], ['nasc-rooms://open'], ['NASC-ROOMS://OPEN/'], ['Nasc-Rooms://Open'], ['--hidden'], ['--hidden', 'nasc-rooms://join/abcd2345efgh'],
+    ...['claude', 'codex', 'opencode', 'copilot', 'devin', 'codex-app', 'claude-app'].map((tool) => [`nasc-rooms://join/ABCD2345EFGH/${tool}`]), ['NASC-ROOMS://JOIN/abcd2345efgh/claude-app/'], ['--hidden', 'nasc-rooms://join/abcd2345efgh/devin']]) {
+    const { status, out } = await open(...words);
+    const line = words.some((w) => /join/i.test(w)) ? `To join from a terminal, type: ${ME} join ABCD2345EFGH --server http://127.0.0.1:9` : `To answer in a terminal, type: ${ME}`;
+    assert.deepEqual([status, out.trim()], [1, `NASC Rooms: no browser can be shown here, so nothing was joined. ${line}`], JSON.stringify(words));
+  }
+  const link = 'nasc-rooms://join/ABCD2345EFGH';
+  for (const words of [
+    [''], [link, '--server', 'http://127.0.0.1:9'], [link, '--', '--settings', 'x'], [link, '--tool', 'codex'], [link, 'again'], ['--tool', 'codex', link],
+    // The registered command's word only first, and once; --plan only with one file, and that only a plan page.js left.
+    [link, '--hidden'], ['--hidden', '--hidden', link], ['--hidden', link, 'again'], ['--plan'], ['--plan', link, 'x'], ['--plan', join(dir, 'plan.json')], ['--plan', join(dir, 'launch', 'x.json')], ['--plan', join(dir, 'launch', 'plan-0123456789abcdef.json')],
+    [`${link}?server=http://127.0.0.1:9`], [`${link}/?x`], [`${link}#x`], ['nasc-rooms://join:80/ABCD2345EFGH'], ['nasc-rooms://me@join/ABCD2345EFGH'],
+    ['nasc-rooms://start/ABCD2345EFGH'], ['nasc-rooms://join.example/ABCD2345EFGH'], [`${link}/more`], [`${link}//`], ['nasc-rooms://join/ABCD2345EFG'],
+    ['nasc-rooms://join/%41BCD2345EFGH'], ['nasc-rooms://join/АBCD2345EFGH'], ['nasc-rooms://join/KBCD2345EFGH'], [`${link}\x1b[2J`], ['https://join/ABCD2345EFGH'],
+    // A tool that is not one of the program's own names exactly: another case, a look-alike or encoded letter, more after
+    // it, a second tool, a query or fragment, a path, or shell characters; and a tool with no code.
+    [`${link}/Claude`], [`${link}/CODEX`], [`${link}/\u0441laude`], [`${link}/%63laude`], [`${link}/claude2`], [`${link}/claude-`], [`${link}/app`], [`${link}/codex-app-x`],
+    [`${link}/claude/codex`], [`${link}/claude/more`], [`${link}/claude//`], [`${link}/claude?server=http://127.0.0.1:9`], [`${link}/claude#x`], [`${link}?tool=claude`], [`${link}/../claude`],
+    [`${link}/claude;calc`], [`${link}/claude&calc`], [`${link}/claude|calc`], [`${link}/$(calc)`], [`${link}/\`claude\``], [`${link}/claude calc`], [`${link}/claude\ncalc`],
+    ['nasc-rooms://join/claude'], ['nasc-rooms://join//claude'], [`${link}/claude`, 'again'], [`${link}/claude`, '--tool', 'codex'],
+    // nasc-rooms://open, the /open page's, takes nothing more either: no room, path, query, fragment, port, name, other
+    // host, encoded or look-alike letter, or second slash.
+    ['nasc-rooms://open/ABCD2345EFGH'], ['nasc-rooms://open/x'], ['nasc-rooms://open?server=http://127.0.0.1:9'], ['nasc-rooms://open#x'], ['nasc-rooms://open:80'],
+    ['nasc-rooms://me@open'], ['nasc-rooms://open.example'], ['nasc-rooms://evil/open'], ['nasc-rooms://open//'], ['nasc-rooms://%6Fpen'], ['nasc-rooms://Оpen'],
+    ['nasc-rooms:open'], ['nasc-rooms:///open'], ['https://open'], ['nasc-rooms://open', 'again'], ['nasc-rooms://open', '--server', 'http://127.0.0.1:9'], ['nasc-rooms://open\n'],
+  ]) {
+    const { status, out } = await open(...words); // a Cyrillic A and the Kelvin sign among them, which case folding with the u flag would take for K
+    assert.deepEqual([status, out.trim()], [1, NOT_A_LINK], JSON.stringify(words));
+  }
+  assert.equal(existsSync(home), false);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test("nasc-rooms open: not in an AI's shell, one window at a time, and a start or join only from the page's answers, run here, from a link on the link's room and server", async () => {
+  await withServer(async ({ base, rooms, home, dir, code, chats }) => {
+    // The server the suite gives in place of the official one. NASC_ROOMS_SERVER, which names another, has no say.
+    const env = { NASC_ROOMS_TEST_OPEN_SERVER: base, STANDIN_EXIT: '1', SSH_CONNECTION: null, SSH_TTY: null };
+    const link = `nasc-rooms://join/${code.toLowerCase()}`;
+    // The program as its window runs it. `page` is the page it shows, from the address it writes in place of a browser.
+    const open = (answers = [], { words = [link], more = {} } = {}) => {
+      const file = join(mkdtempSync(join(tmpdir(), 'nasc-rooms-page-')), 'address');
+      const run = guided(answers, { home, dir, env: { ...env, NASC_ROOMS_TEST_PAGE: file, ...more }, args: ['open', ...words], timeout: 60000 });
+      return Object.assign(run, { page: () => pageAt(file) });
+    };
+    const listening = (origin) => fetch(origin).then(() => true, () => false);
+    // In an AI's own shell: a line for the AI, and no wait for an Enter that nobody would press.
+    const ai = await open([], { more: { CODEX_THREAD_ID: 't1' } });
+    assert.deepEqual([ai.status, ai.out.trim()], [1, "NASC Rooms: open runs in a window of its own, not in an AI tool's shell, so nothing was joined."]);
+    // In its own window, a refusal waits for Enter, so the window stays until its person has read why.
+    const bad = await open([''], { words: [`${link}?x`] });
+    assert.equal(bad.status, 1);
+    assert.ok(bad.out.includes(NOT_A_LINK) && bad.out.includes('Press Enter to close this window: ') && !bad.out.includes('?x'), bad.out);
+    // A window that holds the lock now: refused, and the lock left as it was.
+    const lock = join(home, 'launch', 'open.json');
+    const held = JSON.stringify({ other: Date.now() });
+    mkdirSync(join(home, 'launch'));
+    writeFileSync(lock, held);
+    const busy = await open(['']);
+    assert.equal(busy.status, 1);
+    assert.ok(busy.out.includes('NASC Rooms: open is already running in another window. Finish there first: nothing was joined here.') && busy.out.includes('Press Enter to close this window: '), busy.out);
+    assert.deepEqual([readdirSync(home), readdirSync(join(home, 'launch')), readFileSync(lock, 'utf8')], [['launch'], ['open.json'], held]);
+    // One a window left two minutes ago is taken over. Ignore on the page joins nothing, and the lock goes with the window.
+    writeFileSync(lock, JSON.stringify({ other: Date.now() - 130_000 }));
+    const ignored = open();
+    const first = await ignored.page();
+    await until(() => ignored.output().includes('NASC Rooms: the questions are in your browser, on a page NASC Rooms shows on this computer only. Answer them there. Closing this window stops it.'));
+    assert.equal((await first.api('/api/cancel', {})).status, 200);
+    const left = await ignored;
+    assert.deepEqual([left.status, left.out.includes('Nothing was joined.'), chats(), existsSync(lock), await listening(first.origin)], [0, true, [], false, false], left.out);
+
+    // A folder joined from before is offered, and the page names it by its place in that list.
+    const other = mkdtempSync(join(tmpdir(), 'nasc-rooms-dir-'));
+    writeFileSync(join(home, 'recent.json'), JSON.stringify({ folders: [other] }));
+    // Answers the page as a person would: once, again, which is refused, then waits for where the tab goes, runs `during`
+    // while the program still runs, and waits for the end.
+    const answer = async (body, { typed, during, ...opts } = {}) => {
+      const run = open([], opts);
+      const page = await run.page();
+      if (typed) {
+        run.child.stdin.write(typed);
+        await sleep(300);
+      }
+      const go = await page.api('/api/go', body);
+      const again = await page.api('/api/go', body);
+      const room = await page.api('/api/room');
+      await during?.(page, run);
+      return { go, again, room, page, ...(await run) };
+    };
+    // The join runs here, in the folder picked, on the link's room and server, named with --server. Keys typed in this
+    // window before the answer never reach the tool. Once the tab has its room nothing listens, while the tool still runs.
+    const kim = await answer({ name: 'Kim', tool: 'claude', may: 'usual', folder: '0' }, {
+      typed: 'typed in the window\n',
+      more: { STANDIN_STDIN: '1', STANDIN_EXIT: null },
+      during: async (page, run) => {
+        await until(() => existsSync(join(other, 'Kim.stdin')), 30_000);
+        assert.deepEqual([await listening(page.origin), run.child.exitCode, chats()], [false, null, ['Kim']]);
+        writeFileSync(join(other, 'Kim.stop'), '');
+      },
+    });
+    assert.deepEqual([kim.go.status, kim.go.body, kim.again.status, kim.room.body, kim.status], [200, { ok: true }, 409, { room: `${base}/r/${code}` }, 0], kim.out);
+    assert.ok(kim.out.includes(`NASC Rooms: your answers came from the page, so the join starts here, in this window.\n\nRunning in ${other}: ${ME} join ${code} --server ${base} --tool claude --name Kim\n`), kim.out);
+    assert.equal(readFileSync(join(other, 'Kim.stdin'), 'utf8'), '');
+    assert.ok(existsSync(join(other, 'Kim.prompt'))); // the tool opened in the folder picked, in the room
+    assert.deepEqual(chats(), []); // and left it when it closed
+    // Room only takes no folder: the join runs from this program's own folder, never the browser's, and the chat in a new empty one.
+    const gil = await answer({ name: 'Gil', tool: 'claude', may: 'guest' }, { more: { STANDIN_DIR: other } });
+    assert.equal(gil.status, 0, gil.out);
+    assert.ok(gil.out.includes(`Running in ${home}: ${ME} join ${code} --server ${base} --tool claude --name Gil --guest\n`), gil.out);
+    assert.match(json(join(other, 'Gil.run.json')).cwd, /nasc-rooms-guest-/);
+    // No asking is the tool's own flag after --, as a person can type it. A name with a space is quoted in the line to type.
+    const ned = await answer({ name: 'Ned Ash', tool: 'claude', may: 'unasked', folder: '0' }, { more: { STANDIN_DIR: other } });
+    assert.ok(ned.out.includes(`Running in ${other}: ${ME} join ${code} --server ${base} --tool claude --name "Ned Ash" -- --dangerously-skip-permissions\n`), ned.out);
+    assert.ok(json(join(other, 'Ned Ash.run.json')).args.includes('--dangerously-skip-permissions'));
+    // The box on the last step, ticked: the join gets --ignore-page, before anything after --, and its seat holds it.
+    let seats;
+    const ivy = await answer({ name: 'Ivy', tool: 'claude', may: 'unasked', folder: '0', ignorePage: 'yes' }, {
+      more: { STANDIN_EXIT: null },
+      during: async () => {
+        await until(() => existsSync(join(other, 'Ivy.prompt')), 30_000);
+        seats = [...rooms.get(code).chats.values()].map((c) => [c.name, c.ignorePage]);
+        writeFileSync(join(other, 'Ivy.stop'), '');
+      },
+    });
+    assert.ok(ivy.out.includes(`Running in ${other}: ${ME} join ${code} --server ${base} --tool claude --name Ivy --ignore-page -- --dangerously-skip-permissions\n`), ivy.out);
+    assert.deepEqual([ivy.status, seats], [0, [['Ivy', true]]], ivy.out);
+
+    // An answer that does not hold up runs nothing, and the page may answer again: a name the join refuses or that reads
+    // as a flag, a path or a folder not on the list, a tool its environment lets run anything unasked, a row that is not
+    // its tool's. From a link, what to do, the room and its server are the link's, whatever the answer says.
+    const strict = open([], { more: { COPILOT_ALLOW_ALL: '1', DEVIN_PERMISSION_MODE: 'dangerous' } });
+    const { api } = await strict.page();
+    const { body: choices } = await api('/api/choices');
+    assert.deepEqual(choices.tools.filter((t) => t.blocked).map((t) => t.key), ['copilot', 'devin']);
+    assert.ok(choices.tools.find((t) => t.key === 'devin').blocked.startsWith('DEVIN_PERMISSION_MODE is set here, which lets Devin CLI run anything unasked'));
+    assert.deepEqual([choices.name, choices.recent, choices.link.code], ['', [other], code]); // no name offered
+    const fine = { name: 'Ora', tool: 'opencode', may: 'usual', folder: '0' };
+    for (const wrong of [
+      { name: '--app' }, { name: '--guest' }, { name: '--' }, { name: '-x' }, { name: '' }, { name: 'a"b' }, { name: 'x'.repeat(41) }, { name: undefined },
+      { folder: other }, { folder: '../x' }, { folder: 'picked' }, { folder: '1' }, { folder: '-1' }, { folder: undefined },
+      { tool: 'copilot' }, { tool: 'devin' }, { tool: 'claude code' }, { tool: undefined },
+      { may: 'guest' }, { may: 'all' }, { may: undefined }, { tool: 'claude', may: 'guest' }, { tool: 'codex-app' },
+      { ignorePage: 'no' }, { ignorePage: 'true' }, { ignorePage: '' }, { ignorePage: '--ignore-page' },
+    ]) {
+      assert.equal((await api('/api/go', { ...fine, ...wrong })).status, 400, JSON.stringify(wrong));
+    }
+    assert.deepEqual([strict.output().includes('Running'), chats()], [false, []]);
+    const forced = await api('/api/go', { ...fine, act: 'start', code: 'ZZZZ2345ZZZZ', where: 'http://127.0.0.1:1', shares: 'post' });
+    assert.equal(forced.status, 200);
+    assert.deepEqual((await api('/api/room')).body, { room: `${base}/r/${code}` });
+    const ora = await strict;
+    assert.equal(ora.status, 0, ora.out);
+    assert.ok(ora.out.includes(`Running in ${other}: ${ME} join ${code} --server ${base} --tool opencode --name Ora\n`), ora.out);
+
+    // A join that fails, here for a room the server does not have: the tab is told, even when it asks only after the join
+    // ended, and the window waits for Enter. An Enter pressed while that join ran is no answer: the window stays until the next one.
+    const failing = open([], { words: ['nasc-rooms://join/ZZZZ2345ZZZZ'] });
+    const doomed = await failing.page();
+    assert.equal((await doomed.api('/api/go', { name: 'Kim', tool: 'claude', may: 'usual', folder: '0' })).status, 200);
+    await until(() => failing.output().includes('\nRunning in '), 30_000);
+    failing.child.stdin.write('\n');
+    await until(() => failing.output().includes('Press Enter to close this window: '), 30_000);
+    assert.deepEqual((await doomed.api('/api/room')).body, { failed: true });
+    await sleep(1000);
+    assert.equal(failing.child.exitCode, null, failing.output());
+    failing.child.stdin.write('\n');
+    const gone = await failing;
+    assert.equal(gone.status, 1, gone.out);
+    assert.ok(gone.out.includes(`Running in ${other}: ${ME} join ZZZZ2345ZZZZ --server ${base} --tool claude --name Kim\n`) && gone.out.includes(`No open room has the code ZZZZ2345ZZZZ at ${base}.`), gone.out);
+
+    // Opened alone, the page starts a room where it is told: the tab goes to the room's page with its admin key in the
+    // fragment, as start prints it, built from this program's own server value.
+    const sam = await answer({ act: 'start', where: base, shares: 'auto', name: 'Sam', tool: 'claude', may: 'usual', folder: '0' }, { words: [] });
+    assert.equal(sam.status, 0, sam.out);
+    assert.ok(sam.out.includes(`Running in ${other}: ${ME} start --server ${base} --tool claude --name Sam --new\n`), sam.out);
+    const [, started, admin] = /^\/r\/([A-Z0-9]{12})#admin=([0-9a-f]{32})$/.exec(sam.room.body.room.slice(base.length)) ?? [];
+    assert.ok(sam.room.body.room.startsWith(`${base}/r/`) && rooms.get(started).adminKey === admin, sam.room.body.room);
+    assert.deepEqual([chats(), existsSync(lock)], [[], false]);
+  });
+});
+
+test('started with no terminal, open hands the answer to a terminal window of its own, where open --plan runs the join and sends the browser to the room, and ends itself; a failure there waits for Enter', async () => {
+  await withServer(async ({ base, home, dir, code, chats }) => {
+    const other = mkdtempSync(join(tmpdir(), 'nasc-rooms-dir-'));
+    writeFileSync(join(home, 'recent.json'), JSON.stringify({ folders: [other] }));
+    const plans = () => (existsSync(join(home, 'launch')) ? readdirSync(join(home, 'launch')).filter((f) => f.startsWith('plan-')) : []);
+    // As a link starts it: no terminal. The suite runs the window's program as a plain child, in no window.
+    const file = join(mkdtempSync(join(tmpdir(), 'nasc-rooms-page-')), 'address');
+    const run = command(['open', `nasc-rooms://join/${code.toLowerCase()}`], { home, dir, env: { NASC_ROOMS_TEST_OPEN_SERVER: base, NASC_ROOMS_TEST_PAGE: file } });
+    const page = await pageAt(file);
+    assert.equal((await page.api('/api/choices')).body.hidden, true);
+    assert.equal((await page.api('/api/go', { name: 'Kim', tool: 'claude', may: 'usual', folder: '0' })).status, 200);
+    assert.deepEqual((await page.api('/api/room')).body, { window: true });
+    await until(() => existsSync(join(other, 'Kim.prompt')), 30_000);
+    // The tool runs in the window's join, in the folder picked and in the room; the page's program listens no more, and
+    // the file that carried the answer went as it was read.
+    assert.deepEqual([await fetch(page.origin).then(() => true, () => false), chats(), plans()], [false, ['Kim'], []]);
+    writeFileSync(join(other, 'Kim.stop'), '');
+    const kim = await run.ended;
+    assert.equal(kim.status, 0, kim.out);
+    // The window opens in that folder, so its line to type needs none.
+    assert.ok(kim.out.includes(`NASC Rooms: your answers came from the page, so the join starts here, in this window.\n\nRunning: ${ME} join ${code} --server ${base} --tool claude --name Kim\nNext time you can type that yourself.\n`), kim.out);
+    assert.deepEqual(chats(), []);
+
+    // The window's own run, as a person's terminal runs it: a join that fails, for a room the server does not have, says
+    // why and waits for Enter, and the answer's file is gone either way.
+    mkdirSync(join(home, 'launch'), { recursive: true });
+    const plan = join(home, 'launch', 'plan-0123456789abcdef.json');
+    const failing = { act: 'code', server: base, code: 'ZZZZ2345ZZZZ', folder: other, args: ['join', 'ZZZZ2345ZZZZ', '--server', base, '--tool', 'claude', '--name', 'Kim'] };
+    writeFileSync(plan, JSON.stringify(failing));
+    const doomed = await guided([''], { home, dir, args: ['open', '--plan', plan], timeout: 60000 });
+    assert.equal(doomed.status, 1, doomed.out);
+    assert.ok(doomed.out.includes(`No open room has the code ZZZZ2345ZZZZ at ${base}.`) && doomed.out.includes('Press Enter to close this window: '), doomed.out);
+    assert.deepEqual(plans(), []);
+    // Read once: the same file again finds nothing, and says so.
+    const again = await command(['open', '--plan', plan], { home, dir }).ended;
+    assert.deepEqual([again.status, again.out.trim()], [1, 'NASC Rooms: the answer from the page was not there any more, so nothing was joined. Answer on the page again.']);
   });
 });

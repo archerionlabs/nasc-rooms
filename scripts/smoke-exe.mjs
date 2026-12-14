@@ -173,6 +173,9 @@ async function smoke(input) {
     const check = run(['check']).stdout;
     assert.ok(check.includes(exe) && check.includes('includes Node 26.'));
     assert.doesNotMatch(check, /npm|nasc-rooms\.cmd/);
+    // A link that is not a room link is refused with the one fixed line, which repeats none of it.
+    const refused = spawnSync(exe, ['open', 'not-a-link'], opts);
+    assert.ok(refused.status === 1 && refused.stderr.includes('NASC Rooms: this is not a room link NASC Rooms can open, so nothing was joined.') && !(refused.stdout + refused.stderr).includes('not-a-link'), refused.stderr);
     for (let port = 8796; port <= 8799; port++) {
       const url = 'http://127.0.0.1:' + port;
       server = spawn(exe, ['serve', '--host', '127.0.0.1', '--port', String(port)], { cwd: project, env, windowsHide: true });

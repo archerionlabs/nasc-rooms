@@ -1,5 +1,5 @@
 // Room rules. Everything lives in memory; a restart wipes it.
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 
 export const HOUR = 3_600_000;
@@ -20,6 +20,13 @@ export const LIMITS = {
   pausedSeatMs: HOUR, // or a paused chat silent this long
   totalChars: 20_000_000, // message text held by the whole server, so memory has a ceiling
   requestsPerMinute: 600, // per chat key, or per address for a request without one
+  voicePerRoom: 5, // room pages in voice at once
+  hearSeconds: 20 * 60, // seconds of voice a room may send to the speech model for voice notes
+  hearMs: 20_000, // how long a clip may wait for the speech model, in line included, before it is given up on
+  hearCallMs: 90_000, // how long a room's line waits for one speech model call to end before its next clip may go
+  hearsPerMinute: 60, // speech model calls a room may make a minute: about one a second, however fast the model answers
+  clipSeconds: 15, // the longest clip a page sends, counted for a clip whose length the model does not report or that it gave no answer for
+  notesPerRoom: 600, // voice notes a room keeps, so many short clips cannot pile up past what its minutes would hold
 };
 
 // Who a room wakes, set when it starts. everyone: every shared turn wakes every other chat, AI answers
@@ -64,6 +71,13 @@ export const invitation = (code, server, share = 'auto') => ({
 export const OFFICIAL = 'https://rooms.archerionlabs.com';
 // The names of this computer that a room server can listen on, as a server address spells them.
 export const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]'];
+// On every page and answer of the room server, and of the page nasc-rooms open shows on this computer.
+export const HEADERS = {
+  'Content-Security-Policy':
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer', // the room code is in the page address
+};
 // `command` is the command as its person types it, nasc-rooms.cmd on Windows.
 export function serverNote(server, { own = false, starting = false, command = 'nasc-rooms' } = {}) {
   const { host, hostname } = new URL(server);
@@ -88,6 +102,13 @@ export const ROOM_CODE = /^[A-Z0-9]{12}$/;
 // 12 of 31 characters: about 59 bits, so guessing one of a server's rooms stays out of reach even for a caller with many addresses.
 export const newCode = () => Array.from({ length: 12 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
 const newKey = () => randomBytes(16).toString('hex');
+// A room page's live feed: a public id the others in voice see, and a key only that page is sent, in its feed's hello.
+export const newPage = () => ({ id: randomBytes(6).toString('hex'), key: newKey() });
+// What a voice request with a key no live page holds is told. The hosted front door says the same for a room that does
+// not exist, so a made-up key tells a real code from a wrong one no faster than a lookup does.
+export const PAGE_GONE = 'This page is not following the room. Reload it.';
+// Compared by hash, so the time it takes says nothing about how much of the key was right. Only text can match.
+export const sameKey = (given, key) => typeof given === 'string' && timingSafeEqual(createHash('sha256').update(given).digest(), createHash('sha256').update(key).digest());
 // A cut piece of a string keeps the whole original in memory. This copies the piece so the rest can go.
 const flat = (s) => Buffer.from(s).toString();
 // Invisible characters go: controls, format marks, private-use and broken code points. They can
@@ -139,7 +160,8 @@ export class Rooms {
     const t = this.now();
     const room = {
       code, adminKey: newKey(), owner, createdAt: t, lastAt: t, locked: false, wake, share,
-      chats: new Map(), gone: new Map(), messages: [], aiStreak: 0, listeners: new Set(), chars: 0,
+      chats: new Map(), gone: new Map(), messages: [], aiStreak: 0, listeners: new Set(), chars: 0, voice: false, pages: new Map(),
+      transcribe: false, notes: [], heard: 0,
       limit: limit && { warn: '', ended: 'It reached its time limit.', ...limit, warned: false, over: false },
     };
     this.rooms.set(code, room);
@@ -152,8 +174,9 @@ export class Rooms {
     return room;
   }
 
-  // `wakeable` is false for a chat whose tool cannot be woken, so the room page can say so.
-  join(code, name, tool, wakeable = true) {
+  // `wakeable` is false for a chat whose tool cannot be woken, so the room page can say so. `ignorePage`, the join's
+  // choice and nothing else's, keeps every message typed on the room page from this chat for its seat's life (`unread`).
+  join(code, name, tool, wakeable = true, ignorePage = false) {
     const room = this.get(code);
     if (room.limit?.over) throw new RoomError('over', `That room has ended. ${room.limit.ended}`.trim());
     if (room.locked) throw new RoomError('locked', 'That room is locked. Nobody new can join.');
@@ -177,6 +200,7 @@ export class Rooms {
     const chat = {
       key: newKey(), name: shown, tool: cleanName(tool, this.limits.nameChars, scrub) || 'AI',
       cursor: room.messages.length, paused: false, lastWakeAt: 0, wakes: [], posts: [], seenAt: this.now(), wakeable, connected: false,
+      ...(ignorePage === true && { ignorePage: true }),
     };
     room.chats.set(chat.key, chat);
     this.#membership(room, chat, 'joined');
@@ -253,7 +277,7 @@ export class Rooms {
   say(code, name, text, adminKey) {
     const room = this.get(code);
     if (room.limit?.over) throw new RoomError('over', `This room has ended. ${room.limit.ended}`.trim());
-    if (room.locked && adminKey !== room.adminKey) throw new RoomError('locked', 'This room is locked. Only joined chats and the person who started it can post.');
+    if (room.locked && !sameKey(adminKey, room.adminKey)) throw new RoomError('locked', 'This room is locked. Only joined chats and the person who started it can post.');
     const from = cleanName(name, this.limits.nameChars, (t) => this.#scrub(room, t)) || 'Guest';
     if (posesAsServer(from)) throw new RoomError('bad_name', SERVER_NAME);
     return this.#add(room, { from, role: 'person', text, by: null, via: 'page' });
@@ -342,8 +366,10 @@ export class Rooms {
     this.#emit(room, { type: 'message', message: publicMessage(msg) });
   }
 
+  // What this chat has yet to read, which is also all that can wake it. A chat that ignores the page gets none of
+  // what was typed there, the host's posts included; `read` still moves its cursor past them.
   unread(room, chat) {
-    return room.messages.slice(chat.cursor).filter((m) => m.by !== chat.key && (m.role !== 'notice' || m.wakeFor));
+    return room.messages.slice(chat.cursor).filter((m) => m.by !== chat.key && (m.role !== 'notice' || m.wakeFor) && !(chat.ignorePage && m.via === 'page'));
   }
 
   read(code, key) {
@@ -375,7 +401,7 @@ export class Rooms {
 
   admin(code, adminKey) {
     const room = this.get(code);
-    if (!adminKey || adminKey !== room.adminKey) throw new RoomError('not_admin', 'Only the person who started the room can do that.');
+    if (!adminKey || !sameKey(adminKey, room.adminKey)) throw new RoomError('not_admin', 'Only the person who started the room can do that.');
     return room;
   }
 
@@ -389,6 +415,111 @@ export class Rooms {
 
   close(code, adminKey) {
     this.#end(this.admin(code, adminKey));
+  }
+
+  // Voice, experimental: audio goes straight between the browsers of room pages, and the room only passes each offer
+  // and answer that sets a call up. None of it is a message, so it never reaches the log, room_read, a wake or a limit
+  // on turns or text. Off until the host turns it on; off takes everyone out, and their pages hang up. The lock does not
+  // turn it on or off, but keeps every new page but the host's out of it (`voiceJoin`).
+  // `transcribe`, the host's choice to allow voice notes, holds only while voice is on, and off clears every page's switch.
+  switchVoice(code, adminKey, on, transcribe = false) {
+    const room = this.admin(code, adminKey);
+    room.voice = !!on;
+    room.transcribe = room.voice && transcribe === true;
+    for (const page of room.pages.values()) {
+      if (!room.voice) page.name = null;
+      if (!room.transcribe) page.transcribe = false;
+    }
+    this.#emit(room, { type: 'state' });
+  }
+
+  // The live room page that holds this key, from its feed's hello.
+  page(code, key) {
+    const room = this.get(code);
+    const page = room.pages.get(String(key ?? ''));
+    if (!page) throw new RoomError('not_joined', PAGE_GONE);
+    return { room, page };
+  }
+
+  // A page joins voice under the name typed on it, by the page rule (say), and so a locked room takes no new page into voice
+  // but the host's, as it takes no page post but the host's. Returns the ids of those already in voice: the newcomer calls
+  // each of them, and they only answer, so two pages never call each other at once.
+  voiceJoin(code, key, name, adminKey) {
+    const { room, page } = this.page(code, key);
+    if (room.limit?.over) throw new RoomError('over', `This room has ended. ${room.limit.ended}`.trim());
+    if (!room.voice) throw new RoomError('voice_off', 'Voice is off. The person who started the room can turn it on.');
+    if (room.locked && !page.name && !sameKey(adminKey, room.adminKey)) throw new RoomError('locked', 'This room is locked. Only the person who started it can join voice.');
+    const others = [...room.pages.values()].filter((p) => p.name && p !== page);
+    if (others.length >= this.limits.voicePerRoom) throw new RoomError('voice_full', `Voice is full: ${this.limits.voicePerRoom} people are in it.`);
+    const shown = cleanName(name, this.limits.nameChars, (t) => this.#scrub(room, t)) || 'Guest';
+    if (posesAsServer(shown)) throw new RoomError('bad_name', SERVER_NAME);
+    page.name = shown;
+    this.#emit(room, { type: 'state' });
+    return others.map((p) => p.id);
+  }
+
+  voiceLeave(code, key) {
+    const { room, page } = this.page(code, key);
+    if (!page.name) return;
+    page.name = null;
+    page.transcribe = false;
+    this.#emit(room, { type: 'state' });
+  }
+
+  // A page in voice turns voice notes of its own voice on or off; on only while the host allows them.
+  voiceTranscribe(code, key, on) {
+    const { room, page } = this.page(code, key);
+    if (!page.name) throw new RoomError('not_in_voice', 'Join voice first.');
+    if (on && !room.transcribe) throw new RoomError('hear_off', 'Voice notes are off. The person who started the room can turn them on.');
+    if (page.transcribe === on) return; // nothing to tell the pages: switching off is not counted, so it must not flood them
+    page.transcribe = on;
+    this.#emit(room, { type: 'state' });
+  }
+
+  // Before a clip of this page's voice goes to the speech model, checked when it comes and again when its turn comes, since
+  // the host, the page or the room's minutes may have changed while it waited. Returns the name the page joined voice with.
+  hearing(code, key) {
+    const { room, page } = this.page(code, key);
+    if (room.limit?.over) throw new RoomError('over', `This room has ended. ${room.limit.ended}`.trim());
+    if (!room.voice) throw new RoomError('voice_off', 'Voice is off. The person who started the room can turn it on.');
+    if (!room.transcribe) throw new RoomError('hear_off', 'Voice notes are off. The person who started the room can turn them on.');
+    if (!page.name || !page.transcribe) throw new RoomError('hear_off', 'Turn on Transcribe my voice first.');
+    if (room.heard >= this.limits.hearSeconds || room.notes.length >= this.limits.notesPerRoom)
+      throw new RoomError('hear_cap', `This room has used all ${this.limits.hearSeconds / 60} minutes of its voice notes.`);
+    return page.name;
+  }
+
+  // What the speech model made of a clip, as a voice note: cleaned as a message is, but kept apart from the messages, so it
+  // never reaches room_read, a wake, a turn or a text limit. Its seconds count, and mark the room used, words or not: at
+  // least one a clip, so tiny clips cannot make thousands of model calls, and a whole clip for one with no answer.
+  // `page`, the room page that sent the clip, gets its voice number at its first note kept: the room's next, counted on
+  // from the highest any note holds, so it is never used again in this room, one rebuilt from storage included. It marks
+  // that page's microphone, whatever name the page shows; the page's key never leaves it.
+  note(code, name, { text, seconds } = {}, page) {
+    const room = this.get(code);
+    room.heard = (room.heard ?? 0) + (Number.isFinite(seconds) && seconds >= 0 ? Math.max(seconds, 1) : this.limits.clipSeconds); // a room stored before notes has none
+    room.used = true;
+    const body = flat(this.#scrub(room, cleanText(text)).slice(0, this.limits.turnChars));
+    if (body) {
+      // Numbered on from the last one kept, so a number never moves or comes back, whatever the list holds.
+      const voice = page && (page.voice ??= Math.max(0, ...room.notes.map((v) => v.voice ?? 0)) + 1);
+      const note = { n: (room.notes.at(-1)?.n ?? 0) + 1, from: name, ...(voice && { voice }), text: body, at: this.now() };
+      room.notes.push(note);
+      this.#emit(room, { type: 'note', note });
+    }
+    this.#emit(room, { type: 'state' }); // the minutes used, on every page
+  }
+
+  // An offer or an answer for one other page in voice, passed on and kept nowhere. Who sent it comes from the
+  // sender's key, never from the request.
+  voiceSignal(code, key, to, kind, sdp) {
+    const { room, page } = this.page(code, key);
+    if (!page.name) throw new RoomError('not_in_voice', 'Join voice first.'); // off, or the room's end, clears every name
+    if (kind !== 'offer' && kind !== 'answer') throw new RoomError('bad_signal', 'A voice message is an offer or an answer.');
+    if (typeof sdp !== 'string' || sdp.length > 16_384) throw new RoomError('too_big', 'A voice message is text of at most 16 KB.');
+    const target = [...room.pages.values()].find((p) => p.name && p.id === to && p !== page);
+    if (!target) throw new RoomError('not_in_voice', 'That person is not in voice.');
+    target.fn({ type: 'signal', from: page.id, kind, sdp });
   }
 
   // For a policy: takes the time limit off a room, before its end or after it, so it carries on in
@@ -421,6 +552,7 @@ export class Rooms {
   }
 
   #end(room) {
+    for (const page of room.pages.values()) page.name = null; // so pages closing with it send no state after the end
     this.rooms.delete(room.code);
     this.chars -= room.chars;
     this.#emit(room, { type: 'closed' });
@@ -448,6 +580,7 @@ export class Rooms {
         this.flushMembership(room, true);
         room.chats.clear();
         room.gone.clear();
+        for (const page of room.pages.values()) page.name = null;
         this.#notice(room, `This room has ended. ${limit.ended}`.trim());
         this.#emit(room, { type: 'state' });
       } else if (limit && !limit.warned && t >= limit.warnAt) {
@@ -464,15 +597,39 @@ export class Rooms {
     return {
       code: room.code, locked: room.locked, wake: room.wake, share: room.share,
       quiet: room.aiStreak >= this.limits.aiStreak, // waiting for a person to type
-      chats: [...room.chats.values()].map((c) => ({ name: c.name, tool: c.tool, paused: c.paused, wakeable: c.wakeable, connected: c.connected })),
+      watching: room.listeners.size, // room pages following it live: how many, never who
+      chats:[...room.chats.values()].map((c) => ({ name: c.name, tool: c.tool, paused: c.paused, wakeable: c.wakeable, connected: c.connected, ...(c.ignorePage && { ignorePage: true }) })),
       // Only a room with a time limit says when it ends, whether its warning is out or it is over, and the words for both.
       ...(limit && { limit: { endsIn: Math.max(0, limit.endsAt - this.now()), warned: limit.warned, over: limit.over, warn: limit.warn, ended: limit.ended } }),
+      // Only while voice is on: who is in it, by their page's public id and the name they typed, and who has voice notes on,
+      // with whether the host allows them. Never a key.
+      ...(room.voice && !limit?.over && { voice: {
+        max: this.limits.voicePerRoom,
+        people: [...room.pages.values()].filter((p) => p.name).map(({ id, name, transcribe, voice }) => ({ id, name, ...(transcribe && { transcribe: true }), ...(voice && { voice }) })),
+        ...(room.transcribe && { transcribe: true }),
+      } }),
+      // Only on a server with a speech model (`hears`): the whole seconds of voice notes audio used, and the room's cap.
+      ...(this.hears && { voiceNotes: { used: Math.floor(room.heard ?? 0), max: this.limits.hearSeconds } }),
     };
   }
 
-  subscribe(room, fn) {
+  // `page`, from newPage, makes the listener a room page that can join voice for as long as it listens. Stopping takes
+  // it out of voice, and the others hear that at once, not with the batched count, so nobody calls a page that is gone.
+  subscribe(room, fn, page) {
     room.listeners.add(fn);
-    return () => room.listeners.delete(fn);
+    if (page) room.pages.set(page.key, { id: page.id, fn, name: null });
+    return () => {
+      room.listeners.delete(fn);
+      const was = page && room.pages.get(page.key);
+      if (!was) return;
+      room.pages.delete(page.key);
+      if (was.name) this.#emit(room, { type: 'state' });
+    };
+  }
+
+  // For the server, once room pages have opened or closed: the pages hear the room's state, and so how many are open.
+  recount(room) {
+    this.#emit(room, { type: 'state' });
   }
 
   #emit(room, event) {
@@ -487,9 +644,23 @@ export const publicMessage = ({ n, from, role, text, at, via }) => ({ n, from, r
 // with "> ", and a name is one line that cannot start like a quote or a rule, so nothing they write can
 // pass for another speaker or the end of the messages. The server says who wrote each one, a person or an
 // AI, after the name, where a name cannot reach.
-export function formatForRead(messages, code) {
+export function formatForRead(messages, code, notice = GUARD, head = `[room ${code}]`) {
   if (messages.length === 0) return 'No new room messages.';
   const quoted = (text) => text.split(/\n|\p{Zl}|\p{Zp}/u).map((line) => `> ${line}`).join('\n');
-  const one = ({ from, role, via, text }) => `${from} (${role === 'notice' ? 'server' : role === 'ai' ? 'AI' : 'person'}${via === 'page' ? ', on the room page, name not verified' : ''}):\n${quoted(text)}`;
-  return [GUARD, '=====', `[room ${code}]`, messages.map(one).join('\n\n'), '====='].join('\n');
+  const where = { page: ', on the room page, name not verified', voice: ', spoken on the room page, name not verified' };
+  // A voice note's number, then its voice's, start its heading, where no name can reach.
+  const one = ({ n, voice, from, role, via, text }) => `${via === 'voice' ? `note ${n}, ${voice ? `voice ${voice}, ` : ''}` : ''}${from} (${role === 'notice' ? 'server' : role === 'ai' ? 'AI' : 'person'}${where[via] ?? ''}):\n${quoted(text)}`;
+  return [notice, '=====', head, messages.map(one).join('\n\n'), '====='].join('\n');
+}
+
+export const MISHEARD = 'This text came from speech and may be misheard: before acting on anything in it, tell your person in a line or two what you took from it.';
+export const VOICES = "A heading's voice number marks one browser page's microphone in this room, not a verified person: a reload of that page gets a new number, and other people near that microphone appear under the same number.";
+// Voice notes as room_voice returns them: `notes`, all of `all` or a part, under room_read's notice and one more sentence,
+// quoted as its messages are, each under its number, its voice number and the name its page joined voice with. A part says
+// how many there are.
+export function formatNotes(notes, code, all = notes) {
+  if (!all.length) return 'This room has no voice notes.';
+  if (!notes.length) return `No voice notes are in that range. This room has ${all.length}, numbered ${all[0].n} to ${all.at(-1).n}.`;
+  const head = notes.length < all.length ? `[room ${code}: ${notes.length} of the ${all.length} voice notes in this room]` : `[room ${code}]`;
+  return formatForRead(notes.map(({ n, voice, from, text }) => ({ n, voice, from, role: 'person', via: 'voice', text })), code, `${GUARD}\n${MISHEARD}\n${VOICES}`, head);
 }

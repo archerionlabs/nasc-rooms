@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorker, FREE } from '../worker/hosted.js';
-import { newCode } from '../src/rooms.js';
+import { newCode, OFFICIAL } from '../src/rooms.js';
 import { createApp } from '../src/server.js';
-import { hostedEnv, KEYED_PER_MINUTE, LOOKUPS_PER_MINUTE } from './fakes.js';
+import { clip, fakeModel, hostedEnv, KEYED_PER_MINUTE, LOOKUPS_PER_MINUTE } from './fakes.js';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -105,6 +105,27 @@ test('a post room is still one after its object is rebuilt from storage', async 
   assert.deepEqual((await get(`/api/rooms/${code}`))[1].messages.map((m) => m.text), ['posted']);
 });
 
+test('a seat that ignores the page keeps that choice when its room object is rebuilt from storage', async () => {
+  const { env, post, get, tool } = setup();
+  const [, { code }] = await post('/api/rooms');
+  const [, ivy] = await post(`/api/rooms/${code}/join`, { name: 'Ivy', tool: 'Codex', postRooms: true, ignorePage: true });
+  const [, lee] = await post(`/api/rooms/${code}/join`, { name: 'Lee', tool: 'Codex', postRooms: true });
+  assert.equal(ivy.ignorePage, true);
+  await post(`/api/rooms/${code}/say`, { name: 'Ivy', text: 'page before' });
+  env.ROOM.evict(code);
+  const fresh = env.ROOM.getByName(code);
+  await fresh.ready;
+  assert.deepEqual([...fresh.rooms.get(code).chats.values()].map((c) => [c.name, c.ignorePage]), [['Ivy', true], ['Lee', undefined]]);
+  assert.deepEqual((await get(`/api/rooms/${code}`))[1].state.chats.map((c) => c.ignorePage), [true, undefined]);
+  await post(`/api/rooms/${code}/say`, { name: 'Pat', text: 'page after' });
+  await post(`/api/rooms/${code}/post`, { key: lee.key, turns: [{ role: 'person', text: 'from Lee' }] });
+  env.ROOM.evict(code);
+  assert.deepEqual(await post(`/api/rooms/${code}/wait`, { key: ivy.key }), [200, { wake: true }]); // woken for Lee's turn
+  const read = await tool(code, ivy.key, 'room_read');
+  assert.ok(read.includes('\nLee (person):\n> from Lee\n') && !/page before|page after/.test(read), read);
+  assert.match(await tool(code, lee.key, 'room_read'), /> page before\n[^]*> page after\n/); // Lee reads the page as before
+});
+
 test('a join batch survives eviction between joins and before and after its alarm', async (t) => {
   const start = frozen(t);
   const { env, post, get, ring } = setup();
@@ -172,6 +193,7 @@ test('the alarm is set for the next thing a sweep must do, and the warning, the 
   assert.equal(store.alarm, t0 + 5000);
   const page = (await send('GET', `/api/rooms/${code}/events`)).body.getReader();
   const heard = async () => JSON.parse(new TextDecoder().decode((await page.read()).value).slice(6));
+  assert.equal((await heard()).type, 'hello');
   assert.equal((await heard()).type, 'state');
 
   await ring(code);
@@ -329,7 +351,7 @@ test('a key tried on a room that does not exist gets the same answer as a wrong 
   const whole = async (res) => [res.status, [...res.headers], await res.text()];
   const key = 'f'.repeat(32);
   const writes = env.ROOM.stores.get(code).writes;
-  for (const action of ['wait', 'post', 'leave', 'look']) {
+  for (const action of ['wait', 'post', 'leave', 'look', 'talk', 'hear']) {
     const wrong = await whole(await send('POST', `/api/rooms/${code}/${action}`, { key }));
     assert.deepEqual(await whole(await send('POST', `/api/rooms/${missing}/${action}`, { key })), wrong, action);
     assert.equal(wrong[0], 404);
@@ -340,6 +362,32 @@ test('a key tried on a room that does not exist gets the same answer as a wrong 
   for (const [method, params] of [['tools/list', {}], ['tools/call', { name: 'room_read', arguments: {} }]])
     assert.deepEqual(await whole(await mcp(missing, method, params)), await whole(await mcp(code, method, params)), method);
   assert.equal(env.ROOM.stores.get(code).writes, writes); // a tool call is answered in words, and still writes nothing
+});
+
+test('at the official address /open/CODE names the room and links to it, reads the same for a room that does not exist, and asks no room', async () => {
+  const { env, post } = setup();
+  const [, { code }] = await post('/api/rooms');
+  let other;
+  do other = newCode();
+  while (other === code);
+  const worker = createWorker(FREE);
+  const get = async (path) => {
+    const res = await worker.fetch(new Request(`${OFFICIAL}${path}`, { headers: { 'cf-connecting-ip': '203.0.113.5' } }), env);
+    return [res.status, await res.text()];
+  };
+  const [status, real] = await get(`/open/${code.toLowerCase()}`);
+  assert.equal(status, 200);
+  assert.ok(real.includes(`<a id="launch" class="button" href="nasc-rooms://join/${code}">Open NASC Rooms</a>`), real);
+  assert.ok(real.includes(`<p id="room">It opens room <span class="code">${code}</span>, and asks before it joins.</p>`) && !real.includes('nasc-rooms://open'));
+  // A code no room has gives the same page with its own code, and no room's object is woken to find out.
+  const [, none] = await get(`/open/${other}`);
+  assert.equal(none.replaceAll(other, code), real);
+  assert.equal(env.ROOM.live.has(other), false);
+  // No code, or one not shaped as a room code: the plain page.
+  for (const path of ['/open', '/open/ABCD2345EFG', '/open/ABCD2345EFGH1', '/open/ABCD-2345-EFG']) {
+    const [, html] = await get(path);
+    assert.ok(html.includes('href="nasc-rooms://open"') && html.includes('<p id="room" hidden></p>') && !html.includes('nasc-rooms://join'), path);
+  }
 });
 
 test('a failure behind the front door is answered as the Node server answers one, not with an error page', async (t) => {
@@ -408,6 +456,126 @@ test('requests with a seat key count per address too, in a larger count of their
   assert.deepEqual([new Set(seen.slice(0, -1)), seen.at(-1)], [new Set([403, 404]), 429]);
   assert.equal(env.ROOM.live.has(guesses.at(-1)), false); // no object was woken for the one over the count
   assert.equal((await send('GET', `/api/rooms/${guesses[0]}`, undefined, '198.51.100.9')).status, 404); // a lookup has its own count
+});
+
+// Room pages following the room, from one address, each with the id and key its feed's hello gave it. Each closes
+// when the test ends, as its keep-alive would hold the test open.
+const openPages = async (t, send, code, n, ip) => {
+  const pages = [];
+  for (let i = 0; i < n; i++) {
+    const reader = (await send('GET', `/api/rooms/${code}/events`, undefined, ip)).body.getReader();
+    t.after(() => reader.cancel());
+    const hello = JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6));
+    assert.equal(hello.type, 'hello');
+    pages.push(hello);
+  }
+  return pages;
+};
+
+test('voice lives in memory: what pages do in it writes nothing, on or off is stored, and who is in it is not', async (t) => {
+  frozen(t);
+  const { env, send, post, get } = setup();
+  const [, { code, admin }] = await post('/api/rooms');
+  const [a, b] = await openPages(t, send, code, 2);
+  const store = env.ROOM.stores.get(code);
+  const writes = store.writes;
+  assert.deepEqual(await post(`/api/rooms/${code}/voice`, { admin, on: true }), [200, { ok: true }]);
+  assert.ok(store.writes > writes); // turning it on is stored
+  const before = store.writes;
+  const talk = (page, body) => post(`/api/rooms/${code}/talk`, { key: page.key, ...body });
+  assert.deepEqual(await talk(a, { join: 'Sam' }), [200, { peers: [] }]);
+  assert.deepEqual(await talk(b, { join: 'Kim' }), [200, { peers: [a.id] }]);
+  assert.deepEqual(await talk(b, { to: a.id, kind: 'offer', sdp: 'v=0' }), [200, { ok: true }]);
+  assert.deepEqual(await talk(a, { to: b.id, kind: 'answer', sdp: 'v=0' }), [200, { ok: true }]);
+  assert.deepEqual(await talk(b, { leave: true }), [200, { ok: true }]);
+  assert.equal(store.writes, before);
+  assert.deepEqual([store.map.get('room').voice, 'pages' in store.map.get('room')], [true, false]);
+  // A restarted object has voice on and nobody in it, and a page key from before is worth nothing.
+  env.ROOM.evict(code);
+  assert.deepEqual((await get(`/api/rooms/${code}`))[1].state.voice, { max: 5, people: [] });
+  assert.deepEqual(await talk(a, { join: 'Sam' }), [404, { error: 'not_joined', message: 'This page is not following the room. Reload it.' }]);
+  const [c] = await openPages(t, send, code, 1);
+  assert.deepEqual(await talk(c, { join: 'Sam' }), [200, { peers: [] }]);
+});
+
+test('voice notes outlive the room object: notes, seconds used and the host option are stored by /hear and /voice, each page\'s switch is not, and the Worker asks Workers AI\'s speech model', async (t) => {
+  frozen(t);
+  const model = fakeModel();
+  const { env, send, post, get, tool } = setup({ AI: model.ai });
+  const [, { code, admin }] = await post('/api/rooms');
+  const [, lee] = await post(`/api/rooms/${code}/join`, { name: 'Lee', tool: 'Codex' });
+  const [a] = await openPages(t, send, code, 1);
+  assert.equal(a.hear, true);
+  const store = env.ROOM.stores.get(code);
+  await post(`/api/rooms/${code}/voice`, { admin, on: true, transcribe: true });
+  assert.equal(store.map.get('room').transcribe, true);
+  const talk = (page, body) => post(`/api/rooms/${code}/talk`, { key: page.key, ...body });
+  await talk(a, { join: 'Kim' });
+  await talk(a, { transcribe: true });
+  env.ROOM.getByName(code).rooms.get(code).used = false; // so the clips below are what mark it used
+  const writes = store.writes;
+  const audio = clip({ text: 'ship it on Friday', seconds: 4.5 });
+  assert.deepEqual(await post(`/api/rooms/${code}/hear`, { key: a.key, audio }), [200, { ok: true }]);
+  assert.ok(store.writes > writes); // /hear saves the room
+  assert.deepEqual(model.asked, [['@cf/openai/whisper-large-v3-turbo', { audio, vad_filter: true, language: 'en' }]]);
+  // A length Workers AI leaves out counts as a whole clip of 15 seconds.
+  await post(`/api/rooms/${code}/hear`, { key: a.key, audio: clip({ text: 'and soon' }) });
+  assert.deepEqual([store.map.get('v:000001').text, store.map.get('v:000002').text, store.map.get('room').heard, store.map.get('room').used], ['ship it on Friday', 'and soon', 19.5, true]);
+  assert.equal('notes' in store.map.get('room'), false); // each note under a key of its own, written once
+  assert.equal(JSON.stringify([...store.map.values()]).includes(audio), false); // and no audio anywhere
+  assert.equal(model.calls, 2);
+  // Rebuilt from storage: the notes, the seconds used and the host's option stay; the page and its switch are gone.
+  env.ROOM.evict(code);
+  const [, after] = await get(`/api/rooms/${code}`);
+  assert.deepEqual([after.notes.map((n) => n.text), after.state.voice], [['ship it on Friday', 'and soon'], { max: 5, people: [], transcribe: true }]);
+  assert.deepEqual(after.state.voiceNotes, { used: 19, max: 1200 }); // the seconds used, read back
+  assert.deepEqual(after.notes.map((n) => n.n), [1, 2]); // numbers kept as stored
+  assert.match(await tool(code, lee.key, 'room_voice'), /\nnote 1, voice 1, Kim \(person, spoken on the room page, name not verified\):\n> ship it on Friday\n\nnote 2, voice 1, Kim \(person, spoken on the room page, name not verified\):\n> and soon\n=====$/);
+  const [b] = await openPages(t, send, code, 1);
+  await talk(b, { join: 'Kim' });
+  assert.deepEqual(await post(`/api/rooms/${code}/hear`, { key: b.key, audio }), [403, { error: 'hear_off', message: 'Turn on Transcribe my voice first.' }]);
+  // The seconds used carry on from before: 19.5 and a clip of 1181 reach the 20 minutes.
+  await talk(b, { transcribe: true });
+  await post(`/api/rooms/${code}/hear`, { key: b.key, audio: clip({ text: 'last', seconds: 1181 }) });
+  assert.equal((await post(`/api/rooms/${code}/hear`, { key: b.key, audio }))[1].error, 'hear_cap');
+  // The rebuilt room numbers on from the notes it read back, and a part names them. The new page's voice number counts on
+  // from the highest stored, so the number before the rebuild is never used again.
+  assert.deepEqual([store.map.get('v:000001').voice, store.map.get('v:000003').n, store.map.get('v:000003').voice], [1, 3, 2]);
+  assert.match(await tool(code, lee.key, 'room_voice', { from: 3 }), new RegExp(`\\n\\[room ${code}: 1 of the 3 voice notes in this room\\]\\nnote 3, voice 2, Kim \\(person, spoken on the room page, name not verified\\):\\n> last\\n=====$`));
+  // Closing the room deletes its notes with it.
+  await post(`/api/rooms/${code}/close`, { admin });
+  assert.equal(store.map.size, 0);
+});
+
+test('a clip the speech model fails on is refused and still stored as a whole clip of the room\'s minutes', async (t) => {
+  frozen(t);
+  const model = fakeModel();
+  const { env, send, post } = setup({ AI: model.ai });
+  const [, { code, admin }] = await post('/api/rooms');
+  const [a] = await openPages(t, send, code, 1);
+  await post(`/api/rooms/${code}/voice`, { admin, on: true, transcribe: true });
+  await post(`/api/rooms/${code}/talk`, { key: a.key, join: 'Kim' });
+  await post(`/api/rooms/${code}/talk`, { key: a.key, transcribe: true });
+  assert.deepEqual((await post(`/api/rooms/${code}/hear`, { key: a.key, audio: clip({ fail: true }) }))[0], 503);
+  assert.equal(env.ROOM.stores.get(code).map.get('room').heard, 15);
+});
+
+test('five room pages behind one address each count on their own in voice, past the 60 requests a minute an address gets', async (t) => {
+  frozen(t);
+  const { send, post } = setup();
+  const ip = '198.51.100.30';
+  const [, { code, admin }] = await post('/api/rooms', {}, ip);
+  await post(`/api/rooms/${code}/voice`, { admin, on: true }, ip);
+  const pages = await openPages(t, send, code, 5, ip);
+  const talk = (page, body) => post(`/api/rooms/${code}/talk`, { key: page.key, ...body }, ip);
+  for (const page of pages) assert.equal((await talk(page, { join: 'Pat' }))[0], 200);
+  // 5 joins and 65 offers and answers: 77 requests from the address with the start, the switch and the five feeds.
+  for (let i = 0; i < 13; i++) for (const [n, page] of pages.entries()) assert.equal((await talk(page, { to: pages[(n + 1) % 5].id, kind: 'offer', sdp: 'v=0' }))[0], 200, `round ${i}, page ${n}`);
+  // Each page still has 30 voice actions a minute of its own: 14 spent, 16 more, then refused.
+  const offer = (n) => talk(pages[n], { to: pages[n + 1].id, kind: 'offer', sdp: 'v=0' });
+  for (let i = 0; i < 16; i++) assert.equal((await offer(0))[0], 200);
+  assert.deepEqual(await offer(0), [429, { error: 'slow_down', message: 'Too many voice actions. Wait a minute.' }]);
+  assert.equal((await offer(1))[0], 200);
 });
 
 test('the day\'s totals count starts by mode, joins by tool, used rooms and how rooms ended, under the UTC day, and only names of their own', async (t) => {

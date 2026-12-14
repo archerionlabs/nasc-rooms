@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>NASC Rooms</title>
+<link rel="stylesheet" href="/room.css">
+<link rel="stylesheet" href="/open.css">
+</head>
+<body>
+<header>
+  <span class="mark">NASC Rooms</span>
+  <p class="tag">NASC Rooms shows this page on this computer only.</p>
+</header>
+
+<main>
+  <p id="running" class="hint">NASC Rooms runs on this computer while this page is open, and stops when you close it. <button id="stop" type="button" class="plain cancel">Stop NASC Rooms</button></p>
+  <section id="installed" class="notice" aria-labelledby="installed-title" hidden>
+    <h2 id="installed-title" class="small">NASC Rooms is installed for your account</h2>
+    <p>From now on, open it from the Start Menu, or with a tool's button under Start your AI on a room page. What the installer did:</p>
+    <ul id="installed-lines" class="wrap"></ul>
+  </section>
+
+  <section id="step-room" class="step" aria-labelledby="room-title" hidden>
+    <h1 id="room-title" tabindex="-1"><span class="hint">Step 1 of 3</span>Bring your AI into this room?</h1>
+    <p class="notice"><span id="asked"></span> If you did not just press a button on a room page to bring your AI in, press Ignore.</p>
+    <p>Anyone could have sent this link. Go on only if you meant to join this room, with people you would show your work to.</p>
+    <p>Once you join, what you type in that chat and each final answer of its AI go to everyone in the room.</p>
+    <h2 class="small">In the room now</h2>
+    <p id="room-note"></p>
+    <ul id="people" class="chats"></ul>
+    <div class="row">
+      <button id="ignore" type="button" class="plain">Ignore</button>
+      <button id="join" type="button" class="main">Join</button>
+    </div>
+  </section>
+
+  <section id="step-what" class="step" aria-labelledby="what-title" hidden>
+    <h1 id="what-title" tabindex="-1"><span class="hint">Step 1 of 3</span>What do you want to do?</h1>
+    <fieldset class="wake">
+      <legend>Choose one</legend>
+      <label><input type="radio" name="act" value="start" checked><span>Start a room</span></label>
+      <label id="last-row" hidden><input type="radio" name="act" value="last"><span id="last-label"></span></label>
+      <label><input type="radio" name="act" value="code"><span>Join a room someone gave you a code for</span></label>
+    </fieldset>
+    <div id="code-row" class="field" hidden>
+      <label for="code">The room code, 12 letters and numbers</label>
+      <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14">
+    </div>
+    <fieldset id="where-set" class="wake">
+      <legend id="where-legend">Where should the room be?</legend>
+      <label><input type="radio" name="where" value="official" checked><span id="official-label"></span></label>
+      <label><input type="radio" name="where" value="local"><span>On this computer only</span></label>
+      <label><input type="radio" name="where" value="other"><span>On another server</span></label>
+      <p id="where-hint" class="hint"></p>
+    </fieldset>
+    <div id="server-row" class="field" hidden>
+      <label for="server">The server's address</label>
+      <input id="server" type="url" autocomplete="off" spellcheck="false">
+    </div>
+    <fieldset id="shares-set" class="wake">
+      <legend>What should the room share?</legend>
+      <label><input type="radio" name="shares" value="auto" checked><span><b>Everything:</b> what is typed in each chat, and each AI answer</span></label>
+      <label><input type="radio" name="shares" value="post"><span><b>Only posts:</b> nothing until a person asks their AI to post</span></label>
+    </fieldset>
+    <p class="hint missing" role="status"></p>
+    <div class="row">
+      <button type="button" class="plain cancel">Cancel</button>
+      <button type="button" class="next main">Next</button>
+    </div>
+  </section>
+
+  <section id="step-you" class="step" aria-labelledby="you-title" hidden>
+    <h1 id="you-title" tabindex="-1"><span class="hint">Step 2 of 3</span>You and your AI</h1>
+    <div class="field">
+      <label for="name">Your name in the room</label>
+      <input id="name" maxlength="40" autocomplete="off" spellcheck="false" aria-describedby="name-hint">
+      <p id="name-hint" class="hint">Up to 40 letters, numbers, spaces, dots, dashes or apostrophes, not starting with a dash.</p>
+    </div>
+    <p id="tool-missing" class="notice" hidden></p>
+    <fieldset id="tool-set" class="wake">
+      <legend>Which AI tool? Press it to go on.</legend>
+    </fieldset>
+    <p class="hint missing" role="status"></p>
+    <div class="row">
+      <button type="button" class="plain back">Back</button>
+      <button type="button" class="plain cancel">Cancel</button>
+    </div>
+  </section>
+
+  <section id="step-may" class="step" aria-labelledby="may-title" hidden>
+    <h1 id="may-title" tabindex="-1"><span class="hint">Step 3 of 3</span>What it may do</h1>
+    <fieldset id="may-set" class="wake" hidden>
+      <legend id="may-legend"></legend>
+    </fieldset>
+    <fieldset id="folder-set" class="wake">
+      <legend>Which folder should your AI work in?</legend>
+      <div id="folders"></div>
+      <p id="no-folders" class="hint" hidden>No folder from an earlier join yet. Use Browse.</p>
+      <p><button id="browse" type="button" class="plain">Browse</button></p>
+    </fieldset>
+    <div class="wake">
+      <label><input type="checkbox" id="ignore-page"><span>My AI ignores messages typed on the room page, where anyone with the room code can type any name</span></label>
+    </div>
+    <p id="summary" class="wrap"></p>
+    <p class="hint missing" role="status"></p>
+    <div class="row">
+      <button type="button" class="plain back">Back</button>
+      <button type="button" class="plain cancel">Cancel</button>
+      <button id="go" type="button" class="main">Start a room</button>
+    </div>
+  </section>
+
+  <p id="note" class="wrap" role="status"></p>
+  <p id="error" class="error" role="alert"></p>
+</main>
+<script src="/open.js" defer></script>
+</body>
+</html>

@@ -8,7 +8,7 @@ import { noProjectFolder } from '../hook/hook.mjs';
 import { LOOPBACK, OFFICIAL, serverNote } from './rooms.js';
 import {
   fail, HOME, slash, COMMAND, TOOLS, DEFAULT_PORT, LOCAL, CLAUDE_MIN, older, runningIn, runningVar, has,
-  version, serverOf,
+  version, serverOf, envBypass,
 } from './cli-env.js';
 import { readJson, linkIn, theirToml, folderJoinFiles, ourServer, folderJoinShaped, gitTracks, codexHome } from './folder.js';
 import { WAKES } from './room-client.js';
@@ -22,6 +22,7 @@ function joinOptions(code, saved, { cmd, own, flag, headless }) {
   const app = own.includes('--app'); // the chat is one the person opens in a desktop app
   const wake = flag('wake'); // for a new room; a room joined keeps its own
   const postRoom = own.includes('--post'); // a post room: likewise for a new room only
+  const ignorePage = own.includes('--ignore-page'); // this chat reads no message typed on the room page
   // --tool takes one tool, or several with commas: the first opens here, each other in a new terminal.
   const [first, ...others] = [...new Set(flag('tool')?.split(',') ?? [])];
   if (own.includes('--wake') && !Object.hasOwn(WAKES, wake ?? '')) fail('Use --wake everyone, people or quiet.');
@@ -33,14 +34,14 @@ function joinOptions(code, saved, { cmd, own, flag, headless }) {
   // joined, started or written, with one line the AI can pass on.
   if (runningIn !== undefined && !headless(first ?? Object.keys(TOOLS).find(has))) {
     const named = Object.hasOwn(TOOLS, first ?? '') ? first : runningIn;
-    const line = [COMMAND, cmd, code, server === LOCAL ? '--local' : `--server ${server}`, named && `--tool ${named}`, guest && '--guest', !code && wake && `--wake ${wake}`, !code && postRoom && '--post'].filter(Boolean).join(' ');
+    const line = [COMMAND, cmd, code, server === LOCAL ? '--local' : `--server ${server}`, named && `--tool ${named}`, guest && '--guest', ignorePage && '--ignore-page', !code && wake && `--wake ${wake}`, !code && postRoom && '--post'].filter(Boolean).join(' ');
     fail(
       `This chat is not in the room and cannot join from here: ${runningVar} is set, as an AI tool sets in its shell. ` +
       `If this is a real terminal, unset ${runningVar} and run this again. ` +
       `Otherwise ask your person to run this in a terminal: ${line}`,
     );
   }
-  return { server, guest, app, wake, postRoom, first, others };
+  return { server, guest, app, wake, postRoom, ignorePage, first, others };
 }
 
 async function checkServer(code, server, postRoom) {
@@ -127,6 +128,9 @@ async function chooseTool({ app, first, others, server, guest }, mine, { cmd, ow
   return { tool, more, whose };
 }
 
+// Every name this takes is safe in the terminal, the first prompt, a command line on Windows and the room page.
+export const NAME = /^[\p{L}\p{M}\p{N} ._'’-]{1,40}$/u;
+
 async function roomName(code, tool, guest, flag) {
   let name = flag('name');
   if (!name && process.stdin.isTTY) {
@@ -138,8 +142,7 @@ async function roomName(code, tool, guest, flag) {
     rl.close();
   }
   name ||= 'Guest';
-  // Every one of these is safe in the terminal, the first prompt, a command line on Windows and the room page.
-  if (!/^[\p{L}\p{M}\p{N} ._'\u2019-]{1,40}$/u.test(name)) fail('Use a name of up to 40 letters, numbers, spaces, dots, dashes or apostrophes.');
+  if (!NAME.test(name)) fail('Use a name of up to 40 letters, numbers, spaces, dots, dashes or apostrophes.');
   return name;
 }
 
@@ -155,11 +158,7 @@ function checkToolFlags(tool, guest, own, extra) {
       (f === '--respect-workspace-trust' && /^false$/i.test(value))
     );
   };
-  const bypass =
-    own.includes('--allow-bypass') ||
-    extra.some(askless) ||
-    (tool === 'copilot' && /^(?!(0|false|no|off)$)./i.test(process.env.COPILOT_ALLOW_ALL ?? '')) ||
-    (tool === 'devin' && /^(dangerous|yolo|bypass|autonomous)$/i.test(process.env.DEVIN_PERMISSION_MODE ?? ''));
+  const bypass = own.includes('--allow-bypass') || extra.some(askless) || Boolean(envBypass(tool));
   if (guest && tool !== 'claude') fail('Guest mode works with Claude Code only for now.');
   const bad = unsafe(extra);
   if (bad) fail(`This cannot be passed to ${TOOLS[tool]} safely on Windows: ${bad}`);
@@ -243,6 +242,6 @@ export async function preflight(code, saved, args) {
   // which the hooks run. A node without it gives a Devin chat that shares and is guarded, but is not woken.
   const deaf = tool === 'devin' && !isBuiltin('node:sqlite');
   const linkLine = await checkFolder(tool, options.app, options.guest, dir, args.headless);
-  const { server, guest, app, wake, postRoom } = options;
-  return { server, guest, app, wake, postRoom, local, posting, tool, more, whose, name, bypass, dir, deaf, linkLine };
+  const { server, guest, app, wake, postRoom, ignorePage } = options;
+  return { server, guest, app, wake, postRoom, ignorePage, local, posting, tool, more, whose, name, bypass, dir, deaf, linkLine };
 }

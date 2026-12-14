@@ -79,6 +79,10 @@ const AI_MARKS = {
 };
 export const runningIn = Object.keys(AI_MARKS).find((t) => AI_MARKS[t].some((k) => process.env[k]));
 export const runningVar = Object.values(AI_MARKS).flat().find((k) => process.env[k]); // the name that told, for the line that says so
+// Bypass the environment turns on for a tool, which reaches the tool as it is: the setting's name, if any.
+export const envBypass = (tool) =>
+  (tool === 'copilot' && /^(?!(0|false|no|off)$)./i.test(process.env.COPILOT_ALLOW_ALL ?? '') && 'COPILOT_ALLOW_ALL') ||
+  (tool === 'devin' && /^(dangerous|yolo|bypass|autonomous)$/i.test(process.env.DEVIN_PERMISSION_MODE ?? '') && 'DEVIN_PERMISSION_MODE');
 // A tool by its full path, found in PATH's folders as the shell would find it (on Windows, by the endings it
 // tries). Not followed, since Windows' app aliases cannot be: anything but a folder counts.
 export const onPath = (bin) =>
@@ -100,12 +104,12 @@ export const version = (bin) => {
   return r?.status === 0 ? (/\d+\.\d+(\.\d+)?/.exec(r.stdout)?.[0] ?? '') : undefined;
 };
 
-// Only the origin is kept, so the address is safe to write into the tools' config files.
-export function serverOf(text = DEFAULT_SERVER) {
-  let url;
+// Only the origin is kept, so the address is safe to write into the tools' config files. Undefined for anything but http or https.
+export const originOf = (text) => {
   try {
-    url = new URL(text);
+    const url = new URL(text);
+    if (/^https?:$/.test(url.protocol)) return url.origin;
   } catch {}
-  if (!url || !/^https?:$/.test(url.protocol)) fail(`Not a room server address: ${text}${text === process.env.NASC_ROOMS_SERVER ? ', which NASC_ROOMS_SERVER names' : ''}`);
-  return url.origin;
-}
+};
+export const serverOf = (text = DEFAULT_SERVER) =>
+  originOf(text) ?? fail(`Not a room server address: ${text}${text === process.env.NASC_ROOMS_SERVER ? ', which NASC_ROOMS_SERVER names' : ''}`);

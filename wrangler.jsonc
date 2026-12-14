@@ -15,6 +15,9 @@
     ]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Starts"] }],
+  // Workers AI, for voice notes: its speech model turns a clip of a room page's voice into text. Without this binding the
+  // service offers no voice notes.
+  "ai": { "binding": "AI" },
   // Per address, before any room object is asked: requests without a seat key, and requests with one, which
   // every chat behind the address makes (each seat may make 60 a minute).
   "ratelimits": [
@@ -25,9 +28,13 @@
   "observability": { "enabled": false },
   // Rooms started a day, across the whole service, not counting a room nobody joined or wrote in before it ended,
   // which costs next to nothing. 400 keeps the worst case, every room pushed to its limits every day, near $100 a
-  // week at Cloudflare's published prices.
+  // week at Cloudflare's published prices before voice notes. Voice notes add about $4 a day more: 20 minutes of audio
+  // a room, at $0.0005 an audio minute for the speech model.
   "vars": { "DAILY_ROOMS": "400" }
   // STATS_KEY is a secret, set with `wrangler secret put STATS_KEY` and never here as a var: the operator's key for
   // GET /api/stats, the daily totals, sent as `Authorization: Bearer KEY`. Make it long and random. While it is unset,
   // that route answers as one that does not exist.
+  // OPERATOR_KEY is a secret the same way, set with `wrangler secret put OPERATOR_KEY`: sent as `{"admin":"KEY"}` to
+  // POST /api/rooms/CODE/close, it ends that one room. Make it long and random. While it is unset, close takes only the
+  // room's own admin key, as before.
 }
