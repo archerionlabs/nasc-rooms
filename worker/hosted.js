@@ -14,7 +14,9 @@ const ipOf = (request) => callerOf(request.headers.get('cf-connecting-ip'));
 // The day's totals, which say nothing about who: these names and no others. A join's tool is the text its command
 // sent, so it is matched against the names the official command sends, and anything else is 'join:other'.
 const JOINS = { 'Claude Code': 'join:claude-code', Codex: 'join:codex', OpenCode: 'join:opencode', 'Copilot CLI': 'join:copilot-cli', 'Devin CLI': 'join:devin-cli' };
-const COUNTS = new Set(['started', 'used', 'ended:time-limit', 'ended:host', 'join:other', ...Object.values(JOINS), ...SHARES.map((s) => `share:${s}`), ...WAKES.map((w) => `wake:${w}`)]);
+// The room page's Start your AI buttons, by the tool names a nasc-rooms:// link takes (LINK_TOOLS in src/link.js).
+const PRESSES = ['claude', 'codex', 'opencode', 'copilot', 'devin', 'codex-app', 'claude-app'];
+const COUNTS = new Set(['started', 'used', 'ended:time-limit', 'ended:host', 'join:other', 'visit:home', ...Object.values(JOINS), ...SHARES.map((s) => `share:${s}`), ...WAKES.map((w) => `wake:${w}`), ...PRESSES.map((p) => `press:${p}`)]);
 const joinOf = (tool) => (Object.hasOwn(JOINS, tool) ? JOINS[tool] : 'join:other');
 // By the clock, not the sweep's mark, so a close in the moment between the end and the alarm counts as the time limit.
 const ranOut = (room) => Boolean(room?.limit && Date.now() >= room.limit.endsAt);
@@ -42,15 +44,15 @@ export function createWorker(policy) {
   // Every answer tells the browser this address is https only from now on, so a later visit typed
   // without https never leaves the browser as plain http.
   return {
-    async fetch(request, env) {
-      const answer = await answerTo(request, env);
+    async fetch(request, env, ctx) {
+      const answer = await answerTo(request, env, ctx);
       const out = new Response(answer.body, answer);
       out.headers.set('Strict-Transport-Security', 'max-age=31536000');
       return out;
     },
   };
 
-  async function answerTo(request, env) {
+  async function answerTo(request, env, ctx) {
     try {
       const ip = ipOf(request);
       shared ??= createHandler(env, { create: (args) => start(env, args) }, new Rooms(), async (file) => (await env.ASSETS.fetch(new URL(file, 'https://assets/'))).body);
@@ -73,6 +75,22 @@ export function createWorker(policy) {
       // one that does not exist.
       if (!cross && url.pathname === '/api/stats' && request.method === 'GET' && (await env.LOOKUPS.limit({ key: ip })).success && env.STATS_KEY && sameKey(request.headers.get('authorization'), `Bearer ${env.STATS_KEY}`))
         return json(200, await env.STARTS.getByName('starts').stats());
+      // The day's totals: the home page opened by a browser as a page of its own, which says so in these headers (curl
+      // and most crawlers send none, a frame on another site says iframe, and a prefetch says sec-purpose), and a press of
+      // a Start your AI button, which the room page posts with its tool's name and nothing else. Each counts as a lookup
+      // by its address first, so no address counts more than that; the page is sent either way. Neither answer waits.
+      // shortcut: a page Chrome prerendered and then showed sends no second request, so that visit is not counted.
+      const count = (names) => {
+        const counted = Promise.resolve().then(() => env.STARTS.getByName('starts').tally(names)).catch(() => {});
+        ctx?.waitUntil(counted);
+      };
+      const opened = (h) => h.get('sec-fetch-mode') === 'navigate' && h.get('sec-fetch-dest') === 'document' && !h.has('sec-purpose');
+      if (url.pathname === '/' && request.method === 'GET' && opened(request.headers) && (await env.LOOKUPS.limit({ key: ip })).success) count(['visit:home']);
+      if (!cross && url.pathname === '/api/press' && request.method === 'POST') {
+        if (!(await env.LOOKUPS.limit({ key: ip })).success) return slow();
+        count([`press:${(await readBody(request)).tool}`]); // a name not in COUNTS is dropped
+        return new Response(null, { status: 204 });
+      }
       // A start, refused or not, asks the one object that counts starts, so it is counted here first.
       if (!cross && url.pathname === '/api/rooms' && request.method === 'POST' && !(await env.LOOKUPS.limit({ key: ip })).success) return slow();
       if (!CODE.test(code) || cross) return shared(request, { ip });

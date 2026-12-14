@@ -1193,7 +1193,8 @@ both('the room page offers a button per AI tool, a nasc-rooms:// link with the r
     assert.equal((html.replace(join, '').replace(install, '').match(/<code/g) ?? []).length, 1); // the room's own link, beside Copy link
     // The one place the page builds such a link: on our server, on a computer, from the room's code and one tool's name,
     // as text in a link and nothing else. Elsewhere the terminal section shows open, since no button joins from there.
-    assert.ok(page.includes("if (HOSTED && desktop(navigator)) {\n    $('launch').append(...Object.entries(LAUNCH).map(([tool, label]) => Object.assign(document.createElement('a'), { className: 'button', href: `nasc-rooms://join/${code}/${tool}`, textContent: label })));\n    $('click-join').hidden = false;\n  } else $('terminal').open = true;"), page);
+    // A press posts the tool's name for the day's totals, and nothing else: no code, key or name.
+    assert.ok(page.includes("if (HOSTED && desktop(navigator)) {\n    $('launch').append(...Object.entries(LAUNCH).map(([tool, label]) => {\n      const button = Object.assign(document.createElement('a'), { className: 'button', href: `nasc-rooms://join/${code}/${tool}`, textContent: label });\n      // The day's totals count each press by its tool's name, and the page sends nothing else (worker/hosted.js).\n      button.addEventListener('click', () => fetch('/api/press', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tool }) }).catch(() => {}));\n      return button;\n    }));\n    $('click-join').hidden = false;\n  } else $('terminal').open = true;"), page);
     assert.deepEqual([page.split('nasc-rooms://join/').length, page.split("$('click-join').hidden").length], [2, 2]);
   });
 });
@@ -1205,6 +1206,9 @@ test('the room page\'s buttons name each tool by the names NASC Rooms takes in a
   const { TOOLS } = await import('../src/cli-env.js');
   const terminal = readFileSync(new URL('../src/terminal.js', import.meta.url), 'utf8');
   assert.deepEqual(Object.keys(LAUNCH), LINK_TOOLS);
+  // The day's totals count a press of each of them, and no other.
+  const hosted = readFileSync(new URL('../worker/hosted.js', import.meta.url), 'utf8');
+  assert.deepEqual(new Function(`${/\nconst PRESSES = .+;\n/.exec(hosted)[0]}\nreturn PRESSES;`)(), LINK_TOOLS);
   for (const [tool, label] of Object.entries(LAUNCH)) assert.ok(TOOLS[tool] === label || terminal.includes(`key: '${tool}', tool: '${tool.split('-')[0]}', label: '${label}: `), tool);
 });
 

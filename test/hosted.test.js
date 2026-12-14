@@ -613,6 +613,41 @@ test('the day\'s totals count starts by mode, joins by tool, used rooms and how 
   assert.deepEqual([day('2027-01-16'), day('2027-01-15').started], [{ started: 1, 'share:auto': 1, 'wake:everyone': 1 }, 3]);
 });
 
+test('the day\'s totals count the home page opened by a browser and each Start your AI press by its tool, and nothing else', async (t) => {
+  frozen(t);
+  const { env, send } = setup();
+  const day = () => env.STARTS.stores.get('starts')?.map.get('day:2027-01-15') ?? {};
+  const browser = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' };
+  // Opened by a browser twice; fetched by curl, prefetched, framed by another site, asked for its head, and a room's
+  // page: none of those.
+  for (const headers of [browser, browser, {}, { ...browser, 'sec-purpose': 'prefetch;prerender' }, { ...browser, 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'cross-site' }])
+    assert.equal((await send('GET', '/', undefined, undefined, headers)).status, 200);
+  assert.equal((await send('HEAD', '/', undefined, undefined, browser)).status, 404);
+  assert.equal((await send('GET', '/r/ABCD2345EFGH', undefined, undefined, browser)).status, 200);
+  // Each tool's button once and Codex's twice; a name of no button, one meant to become a key, and none, dropped.
+  const press = (body, headers = { 'sec-fetch-site': 'same-origin' }, ip) => send('POST', '/api/press', body, ip, headers);
+  for (const tool of ['claude', 'codex', 'codex', 'opencode', 'copilot', 'devin', 'codex-app', 'claude-app', 'grok', '__proto__', undefined]) {
+    const res = await press({ tool });
+    assert.deepEqual([res.status, await res.text()], [204, ''], String(tool));
+  }
+  // From another site: refused, and not counted.
+  assert.equal((await press({ tool: 'claude' }, { 'sec-fetch-site': 'cross-site' })).status, 403);
+  await settle();
+  assert.deepEqual(day(), { 'visit:home': 2, 'press:claude': 1, 'press:codex': 2, 'press:opencode': 1, 'press:copilot': 1, 'press:devin': 1, 'press:codex-app': 1, 'press:claude-app': 1 });
+  // Each press and each opening is a lookup by its address, so a minute of them is all an address counts. Past that, a
+  // press is refused and the page is still sent, uncounted.
+  for (let i = 0; i < LOOKUPS_PER_MINUTE; i++) await press({ tool: 'claude' }, undefined, '192.0.2.60');
+  assert.equal((await press({ tool: 'claude' }, undefined, '192.0.2.60')).status, 429);
+  for (let i = 0; i < LOOKUPS_PER_MINUTE + 5; i++) assert.equal((await send('GET', '/', undefined, '192.0.2.61', browser)).status, 200);
+  await settle();
+  assert.deepEqual([day()['press:claude'], day()['visit:home']], [1 + LOOKUPS_PER_MINUTE, 2 + LOOKUPS_PER_MINUTE]);
+  // On Cloudflare the count is kept past the answer by the request's waitUntil.
+  const kept = [];
+  await createWorker(FREE).fetch(new Request('https://rooms.example/', { headers: browser }), env, { waitUntil: (p) => kept.push(p) });
+  await Promise.all(kept);
+  assert.deepEqual([kept.length, day()['visit:home']], [1, 3 + LOOKUPS_PER_MINUTE]);
+});
+
 test('GET /api/stats answers only to the STATS_KEY secret, as a route that does not exist to everyone else, and its reply holds no address, name, code or message', async (t) => {
   frozen(t);
   const KEY = 'k7'.repeat(20);

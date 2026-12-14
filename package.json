@@ -1,6 +1,6 @@
 {
   "name": "nasc-rooms",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "One room for the AI coding tools you already use, alone or with a team.",
   "license": "AGPL-3.0-only",
   "repository": { "type": "git", "url": "git+https://github.com/archerionlabs/nasc-rooms.git" },

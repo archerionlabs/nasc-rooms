@@ -399,7 +399,12 @@ async function room() {
   // Only on our page and on a computer, where the downloads and installers register the link, whose command joins only on
   // our server. Elsewhere no button can join, so the terminal way shows open.
   if (HOSTED && desktop(navigator)) {
-    $('launch').append(...Object.entries(LAUNCH).map(([tool, label]) => Object.assign(document.createElement('a'), { className: 'button', href: `nasc-rooms://join/${code}/${tool}`, textContent: label })));
+    $('launch').append(...Object.entries(LAUNCH).map(([tool, label]) => {
+      const button = Object.assign(document.createElement('a'), { className: 'button', href: `nasc-rooms://join/${code}/${tool}`, textContent: label });
+      // The day's totals count each press by its tool's name, and the page sends nothing else (worker/hosted.js).
+      button.addEventListener('click', () => fetch('/api/press', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tool }) }).catch(() => {}));
+      return button;
+    }));
     $('click-join').hidden = false;
   } else $('terminal').open = true;
   // Not the access token a server of your own may take in the address: it opens the whole server, not this one room.
