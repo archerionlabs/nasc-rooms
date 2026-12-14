@@ -785,7 +785,7 @@ both('the /open page links to nasc-rooms://open with the page policy and only it
       const [status, headers, html] = await page(path);
       assert.equal(status, 200, path);
       for (const [name, value] of Object.entries(HEADERS)) assert.equal(headers.get(name), value, `${path} ${name}`);
-      assert.deepEqual([headers.get('content-type'), headers.get('cache-control')], ['text/html; charset=utf-8', 'no-store'], path);
+      assert.deepEqual([headers.get('content-type'), headers.get('cache-control')], ['text/html; charset=utf-8', 'no-store, no-transform'], path);
       assert.ok(html.includes('<a id="launch" class="button" href="nasc-rooms://open">Open NASC Rooms</a>'), path);
       // One script, a file of the page's own origin, which the policy already allows; no inline script or style.
       assert.deepEqual(html.match(/<script[^>]*>/g), ['<script type="module" src="/launch.js">'], path);
@@ -1129,6 +1129,8 @@ both('the page and its files carry the security headers, and the page links to i
       const res = await fetch(base + path);
       assert.deepEqual([res.status, res.headers.get('content-type').split(';')[0], res.headers.get('x-content-type-options')], [200, type, 'nosniff'], path);
       assert.match(res.headers.get('content-security-policy'), /^default-src 'none'; script-src 'self';/, path);
+      // no-transform: a proxy in front adds nothing, as Cloudflare's analytics script, to what the server sends.
+      assert.match(res.headers.get('cache-control'), /^no-(store|cache), no-transform$/, path);
     }
     // The one-line installers, served as they are in public/.
     for (const file of ['install.ps1', 'install.sh'])

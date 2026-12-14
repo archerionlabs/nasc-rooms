@@ -470,8 +470,10 @@ export function createHandler(env, policy, rooms, asset) {
   return async (request, { ip }) => {
     try {
       const url = new URL(request.url);
+      // Every page and file says no-transform, so a proxy in front, as Cloudflare's for the official server, sends it as
+      // it is: no analytics script added to a page whose privacy page says there is no tracking.
       if (request.method === 'GET' && (url.pathname === '/' || /^\/r\/[A-Za-z0-9]{1,12}$/.test(url.pathname)))
-        return new Response(await asset('index.html'), { headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+        return new Response(await asset('index.html'), { headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-transform' } });
       // The page whose button opens NASC Rooms on the person's computer by a nasc-rooms:// link. /open/CODE names the room
       // only on the official server, the one a link joins on, and never asks whether that room exists.
       const launch = request.method === 'GET' && /^\/open(?:\/([^/]*))?$/.exec(url.pathname);
@@ -479,11 +481,11 @@ export function createHandler(env, policy, rooms, asset) {
         const code = url.origin === OFFICIAL && /^[A-Za-z0-9]{12}$/.test(launch[1] ?? '') ? launch[1].toUpperCase() : null;
         const page = await new Response(await asset('launch.html')).text();
         const html = code ? page.replace('href="nasc-rooms://open"', `href="nasc-rooms://join/${code}"`).replace('<p id="room" hidden></p>', `<p id="room">It opens room <span class="code">${code}</span>, and asks before it joins.</p>`) : page;
-        return new Response(html, { headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+        return new Response(html, { headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-transform' } });
       }
       if (request.method === 'GET' && STATIC[url.pathname]) {
         const [file, type] = STATIC[url.pathname];
-        return new Response(await asset(file), { headers: { ...HEADERS, 'Content-Type': type, 'Cache-Control': 'no-cache' } });
+        return new Response(await asset(file), { headers: { ...HEADERS, 'Content-Type': type, 'Cache-Control': 'no-cache, no-transform' } });
       }
       if (url.pathname === '/healthz') return json(200, { ok: true, off });
 
