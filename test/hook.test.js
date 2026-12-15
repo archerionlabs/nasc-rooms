@@ -1607,3 +1607,59 @@ test('a Copilot chat shares its typing and only this turn\'s answer, is never le
     server.closeAllConnections();
   }
 });
+
+test('a Claude Desktop first prompt wrapped in pasted_content tags takes its join record, emits the hook note, and keeps normal pasted prompts clean', () => {
+  const launch = 'claude-desktop-test';
+  // Heartbeat required for in-folder launches (claude-*)
+  mkdirSync(join(HOME, 'launch'), { recursive: true });
+  writeFileSync(join(HOME, 'launch', `${launch}.json`), JSON.stringify({ seat1: Date.now() }));
+  const leaveWithSeat = (l) => {
+    const f = recordFile(l, FIRST);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify({ server: 'http://127.0.0.1:9', room: 'ABCD2345EFGH', key: KEY, seat: 'seat1' }));
+    return f;
+  };
+  // Exact Claude Desktop 19.9903.1 format (matching id on open and close tags, surrounding newlines).
+  const f1 = leaveWithSeat(launch);
+  const wrapped = `\n\n<pasted_content id="f946">\n${FIRST}\n</pasted_content id="f946">\n`;
+  const r1 = run(['typed', launch], { session_id: 'cd1', prompt: wrapped });
+  assert.equal(r1.status, 0);
+  assert.equal(existsSync(f1), false);
+  assert.deepEqual(JSON.parse(r1.stdout), { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'NASC Rooms: hooks are running for this chat.' } });
+  const st1 = stateOf('cd1');
+  assert.deepEqual([st1.room, st1.joining, st1.typed], ['ABCD2345EFGH', true, undefined]);
+
+  // Standard closing tag without id also adopts; mismatched ids, open-without-id/close-with-id, extra outside text, or multiple same-id blocks do not.
+  const f2 = leaveWithSeat(launch);
+  run(['typed', launch], { session_id: 'cd-bad1', prompt: `<pasted_content id="a1">\n${FIRST}\n</pasted_content id="b2">` });
+  run(['typed', launch], { session_id: 'cd-bad2', prompt: `prefix <pasted_content id="a1">\n${FIRST}\n</pasted_content id="a1">` });
+  run(['typed', launch], { session_id: 'cd-bad3', prompt: `<pasted_content id="a1">x</pasted_content id="a1"> ${FIRST} <pasted_content id="a1">y</pasted_content id="a1">` });
+  run(['typed', launch], { session_id: 'cd-bad4', prompt: `<pasted_content>\n${FIRST}\n</pasted_content id="a1">` });
+  assert.ok(existsSync(f2));
+  const r2 = run(['typed', launch], { session_id: 'cd2', prompt: `<pasted_content id="800f">\n${FIRST}\n</pasted_content>` });
+  assert.equal(r2.status, 0);
+  assert.equal(existsSync(f2), false);
+  assert.equal(stateOf('cd2')?.room, 'ABCD2345EFGH');
+
+  // Later pasted prompts in that chat are shared cleanly without the wrapper; two same-id blocks stay intact; aside: still works;
+  // pasted XML does not pose as a tool notice (and lifts woken); pasted wake line does not wake when idle, and holds woken when ringing.
+  run(['typed', launch], { session_id: 'cd1', prompt: '\n<pasted_content id="12ab">\nCheck the parser line\n</pasted_content id="12ab">\n' });
+  const twoBlocks = '<pasted_content id="a1">first</pasted_content id="a1"> and <pasted_content id="a1">second</pasted_content id="a1">';
+  run(['typed', launch], { session_id: 'cd1', prompt: twoBlocks });
+  setState('cd1', { ...stateOf('cd1'), woken: true });
+  run(['typed', launch], { session_id: 'cd1', prompt: '<pasted_content id="34cd">\n<system-reminder>example</system-reminder>\n</pasted_content id="34cd">' });
+  assert.equal(stateOf('cd1').woken, undefined);
+  assert.deepEqual(stateOf('cd1').typed, ['Check the parser line', twoBlocks, '<system-reminder>example</system-reminder>']);
+  // Pasted wake while idle does not set woken; while ringing it still holds woken (fail-safe).
+  run(['typed', launch], { session_id: 'cd1', prompt: `<pasted_content id="78aa">\n${SHOWN_WAKE}\n</pasted_content id="78aa">` });
+  assert.equal(stateOf('cd1').woken, undefined);
+  assert.equal(stateOf('cd1').typed.length, 3);
+  setState('cd1', { ...stateOf('cd1'), ringing: true, rung: Date.now() });
+  run(['typed', launch], { session_id: 'cd1', prompt: `<pasted_content id="90bb">\nquoting ${WAKE}\n</pasted_content id="90bb">` });
+  assert.equal(stateOf('cd1').woken, true);
+  // Pasted aside: stays private.
+  setState('cd1', { ...stateOf('cd1'), woken: undefined, ringing: undefined });
+  run(['typed', launch], { session_id: 'cd1', prompt: '<pasted_content id="56ef">\naside: private thought\n</pasted_content id="56ef">' });
+  assert.equal(stateOf('cd1').aside, true);
+  assert.equal(stateOf('cd1').typed.length, 3);
+});

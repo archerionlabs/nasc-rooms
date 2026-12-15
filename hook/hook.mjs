@@ -32,6 +32,17 @@ export const POWERSHELL = join(process.env.SystemRoot || 'C:\\Windows', 'System3
 // Prompts that start with this come from NASC Rooms (the join's first prompt, the wake line), never
 // from the person's typing, so they are not shared.
 const OURS = 'NASC Rooms:';
+// Claude Desktop wraps a prefilled link prompt (claude://code/new?q=...) or pasted text in
+// <pasted_content id="xxxx">\n...\n</pasted_content id="xxxx"> (or </pasted_content>).
+// Unwrap only a single outer wrapper so adopt() and OURS match the prompt text while keeping the SHA-256 match strict.
+const PASTED = /^<pasted_content(?:\s+id="([A-Za-z0-9_-]+)")?>([\s\S]*)<\/pasted_content(?:\s+id="([A-Za-z0-9_-]+)")?>$/;
+export function unwrapPasted(s) {
+  const trimmed = String(s).trim();
+  const m = PASTED.exec(trimmed);
+  if (!m || (m[3] && m[3] !== m[1])) return trimmed;
+  const inner = m[2].trim();
+  return inner.includes('</pasted_content') ? trimmed : inner;
+}
 // The wake only says there is news. Codex shows it in the chat as if the person typed it, so it holds nothing
 // meant only for the AI: no key, and no room text, which reaches the AI only through room_read.
 export const WAKE = `${OURS} new messages in room`;
@@ -649,12 +660,13 @@ function personTyped(id, file, Database) {
 async function prompted(launch) {
   const input = await stdinJson();
   if (subagent(input)) return 0; // not typed by the person, so neither shared nor taken as a wake or a person at the keyboard
-  const text = String(input.prompt ?? '').trim();
+  const raw = String(input.prompt ?? '').trim();
+  const text = unwrapPasted(raw);
   // A notice the tool writes itself, such as a background command finishing, also arrives as a
   // prompt in a wrapper tag (Copilot's is system_notification). It is not the person's typing, and
-  // it does not hand the turn back.
-  const notice = NOTICE.test(text);
-  const mentionsWake = text.includes(WAKE);
+  // it does not hand the turn back. Check the raw prompt so user-pasted XML never poses as a tool notice.
+  const notice = NOTICE.test(raw);
+  const mentionsWake = raw.includes(WAKE);
   const ours = mentionsWake || text.startsWith(OURS);
   const adopted = ours && adopt(launch, text);
   const saved = locked(input.session_id, () => {
@@ -664,7 +676,7 @@ async function prompted(launch) {
     // join killed mid-wake goes, or the chat would be held until undo. Not for a wake or a notice, not while a wake
     // may still be on its way, and only when the join is surely gone.
     if (!live(state)) {
-      if ((state.woken || state.ringing) && !isWake(state, text) && !notice && !waiting(state) && gone(state)) {
+      if ((state.woken || state.ringing) && !isWake(state, raw) && !notice && !waiting(state) && gone(state)) {
         delete state.woken;
         delete state.ringing;
         save(input.session_id, state);
@@ -673,7 +685,7 @@ async function prompted(launch) {
     }
     // Claude Code can deliver the wake as a prompt that wraps the wake line in a note of its own.
     // That turn is still the room's, and the note is not the person's typing.
-    const wake = isWake(state, text);
+    const wake = isWake(state, raw);
     if (wake) {
       state.woken = true;
       state.ringing ||= true; // a wake that came late is under way until its turn ends, as any other
