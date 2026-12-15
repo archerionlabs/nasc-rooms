@@ -8,8 +8,41 @@ const api = (path) => `/api/rooms${path}${token ? `?token=${encodeURIComponent(t
 const HOSTED = location.origin === 'https://rooms.archerionlabs.com';
 // The tools a room page's buttons name, by the names NASC Rooms takes in a link (LINK_TOOLS in src/link.js), and their labels.
 const LAUNCH = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', copilot: 'Copilot CLI', devin: 'Devin CLI', 'codex-app': 'The Codex desktop app', 'claude-app': 'The Claude Code desktop app' };
-// A computer, not a phone or tablet: Windows, a Mac or Linux. An iPad says Macintosh, and has a touch screen.
-const desktop = ({ userAgent = '', maxTouchPoints = 0 }) => /Windows|Macintosh|Linux/.test(userAgent) && !/Android|CrOS|iPhone|iPad/.test(userAgent) && !(/Macintosh/.test(userAgent) && maxTouchPoints > 1);
+// The system this browser says it runs on: windows, mac, linux, or mobile for a phone or tablet; undefined when it says
+// nothing this knows, as ChromeOS. An iPad says Macintosh, and has a touch screen.
+function systemOf({ userAgent = '', platform = '', userAgentData, maxTouchPoints = 0 } = {}) {
+  const said = `${userAgentData?.platform ?? ''} ${platform} ${userAgent}`;
+  if (/android|iphone|ipad|ipod/i.test(said) || (/mac/i.test(said) && maxTouchPoints > 1)) return 'mobile';
+  if (/\bwin/i.test(said)) return 'windows';
+  if (/mac/i.test(said)) return 'mac';
+  if (/linux|x11/i.test(said) && !/cros/i.test(said)) return 'linux';
+}
+// A computer, not a phone or tablet: Windows, a Mac or Linux.
+const desktop = (nav = {}) => ['windows', 'mac', 'linux'].includes(systemOf(nav));
+// After a press of a Start your AI button: show('handed') once the browser seems to have handed the link to a program,
+// which it shows by this window losing focus or this page being hidden, and show('nothing') when neither came within
+// `wait` ms. A sign that comes later, up to `late` ms, still shows 'handed'; after that a lost focus is the person's
+// own doing. Returns what stops the watch.
+function watchPress(win, doc, show, { wait = 2500, late = 20_000, clock = globalThis } = {}) {
+  let handed = false;
+  const sign = () => {
+    if (handed) return;
+    handed = true;
+    show('handed');
+  };
+  const hidden = () => doc.hidden && sign();
+  const stop = () => {
+    clock.clearTimeout(soon);
+    clock.clearTimeout(end);
+    win.removeEventListener('blur', sign);
+    doc.removeEventListener('visibilitychange', hidden);
+  };
+  win.addEventListener('blur', sign);
+  doc.addEventListener('visibilitychange', hidden);
+  const soon = clock.setTimeout(() => handed || show('nothing'), wait);
+  const end = clock.setTimeout(stop, late);
+  return stop;
+}
 
 // Saves a value in this browser when one is given, and returns what is saved.
 const keep = (key, value) => {
@@ -111,6 +144,7 @@ function goTo(name, person) {
   const part = /^[a-z-]+$/.test(name ?? '') ? document.getElementById(name) : null;
   const panel = part?.closest('[role="tabpanel"]');
   if (!part || (panel && !tabsNow.pick(panel.dataset.name ?? panel.id, false, person))) return false;
+  if (part.id === 'download') part.hidden = false;
   sizeHead(); // as the page opens, before the header was first measured
   part.scrollIntoView({ block: 'start' });
   // Followed by the person, the focus goes with them, not left on a link that may be hidden now.
@@ -201,9 +235,56 @@ const POST_WAKE = "Each post, and each message typed on this page, wakes every o
 const JOIN_WAKE = ' A chat that joins wakes the other AIs too.';
 let share;
 
+// Download NASC Rooms: hidden until a Start your AI button seems not to open NASC Rooms, or the person asks for it.
+// Keeps only this computer's own download prominent and folds the others under Other systems.
+let stopLaunch;
+let downloadFrom = null;
+function setupDownload() {
+  const box = $('download');
+  const system = systemOf(navigator);
+  const items = [...box.querySelectorAll('#downloads > li[data-system]')];
+  const mine = items.find((li) => li.dataset.system === system);
+  if (system) {
+    const other = document.createElement('details');
+    other.className = 'bring';
+    const list = Object.assign(document.createElement('ul'), { className: 'cmds' });
+    list.append(...items.filter((li) => li !== mine));
+    other.append(Object.assign(document.createElement('summary'), { textContent: mine ? 'Other systems' : 'Downloads for a computer' }), list);
+    $('downloads').after(other);
+    $('downloads').hidden = !mine;
+    $('download-phone').hidden = system !== 'mobile';
+  }
+  box.hidden = true;
+  $('download-hide').hidden = false;
+  // Interacting inside Download cancels any running button watch so a blur (clicking a download or switching windows)
+  // never touches the status line while the person is installing.
+  for (const ev of ['click', 'focusin']) box.addEventListener(ev, () => stopLaunch?.());
+  $('download-hide').addEventListener('click', () => {
+    box.hidden = true;
+    const back = [
+      downloadFrom,
+      ...document.querySelectorAll('#launch a'),
+      ...document.querySelectorAll('#connect a[href="#download"]'),
+      $('terminal')?.querySelector('summary'),
+      document.querySelector('#home-download a'),
+      document.querySelector('[role="tab"][aria-selected="true"]'),
+    ].find((el) => el?.offsetParent);
+    back?.focus();
+  });
+  for (const link of document.querySelectorAll('a[href="#download"]')) {
+    link.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      stopLaunch?.();
+      downloadFrom = link;
+      goTo('download', true);
+    });
+  }
+}
+
 function home() {
   $('home').hidden = false;
-  $('home-error').after($('download'));
+  $('home-download').after($('download'));
+  setupDownload();
   tabsNow = tabs($('home-tabs'), 'Start a room or join one', askedTab, $('top'));
   goTo(askedTab);
   const fail = (e) => ($('home-error').textContent = e.message);
@@ -266,6 +347,7 @@ function showState(state) {
   $('nasc-ended').hidden = !(over && HOSTED);
   if (over) $('ended').textContent = `This room has ended. ${limit.ended ?? ''}`.trim();
   // A room that has ended takes nobody new and no posts; its host can still close it.
+  if (over) stopLaunch?.();
   $('say').hidden = $('lock').hidden = $('connect').hidden = $('invite').hidden = over;
   // For a page built on this one, such as a hosted service's.
   document.dispatchEvent(new CustomEvent('nasc-rooms-state', { detail: state }));
@@ -298,6 +380,7 @@ const chatNotes = (c) => [c.connected === false && 'not connected yet', c.paused
 const notesUsed = ({ used, max }) => `${+(used / 60).toFixed(1)} of ${max / 60} minutes of voice notes used.${used >= max ? ' This room has none left.' : ''}`;
 
 function ended() {
+  stopLaunch?.();
   $('ended').textContent = 'This room has ended.';
   $('ended').hidden = false;
   $('nasc-ended').hidden = !HOSTED;
@@ -327,6 +410,7 @@ async function copy(from, what) {
 async function room() {
   $('room').hidden = false;
   $('terminal').before($('download'));
+  setupDownload();
   tabsNow = tabs($('room-tabs'), 'Room', askedTab, $('top'));
   // Chat, as a messaging app: the conversation and the voice notes each keep their newest at the bottom in view.
   follow($('log'), $('log'), $('log-new'));
@@ -402,7 +486,22 @@ async function room() {
     $('launch').append(...Object.entries(LAUNCH).map(([tool, label]) => {
       const button = Object.assign(document.createElement('a'), { className: 'button', href: `nasc-rooms://join/${code}/${tool}`, textContent: label });
       // The day's totals count each press by its tool's name, and the page sends nothing else (worker/hosted.js).
-      button.addEventListener('click', () => fetch('/api/press', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tool }) }).catch(() => {}));
+      // Also watch whether the browser seemed to hand the link to NASC Rooms; if not, reveal this computer's download inline.
+      button.addEventListener('click', () => {
+        fetch('/api/press', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tool }) }).catch(() => {});
+        stopLaunch?.();
+        $('launch-status').textContent = '';
+        stopLaunch = watchPress(window, document, (what) => {
+          if (what === 'handed') {
+            $('launch-status').textContent = '';
+            return;
+          }
+          $('launch-status').textContent = 'Nothing opened, so NASC Rooms is probably not on this computer yet. Download it below, open the file, then press the button again.';
+          downloadFrom = button;
+          $('download').hidden = false;
+          $('download').scrollIntoView({ block: 'nearest' });
+        });
+      });
       return button;
     }));
     $('click-join').hidden = false;

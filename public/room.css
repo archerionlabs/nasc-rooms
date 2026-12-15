@@ -84,6 +84,9 @@ button.plain:hover { background: var(--paper); border-color: var(--ink); }
 .ask > p { margin: 0 0 0.4rem; font-weight: 650; }
 /* Start your AI: one button for each tool. */
 .launch { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+#launch-status:empty { margin: 0; }
+.download-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 1.6rem 0 0.5rem; }
+.download-head h2.small { margin: 0; }
 .notice { border: 1px solid color-mix(in srgb, var(--signal) 35%, var(--line)); border-radius: 0.75rem; padding: 0.7rem 0.9rem; background: color-mix(in srgb, var(--signal) 7%, var(--panel)); margin: 0.9rem 0; font-size: 0.95rem; }
 .mode { margin: 0.75rem 0 0; color: var(--soft); font-size: 0.95rem; }
 .wake { border: 1px solid var(--line); border-radius: 0.75rem; background: var(--panel); margin: 1.1rem 0 1.25rem; padding: 0.6rem 1rem 0.75rem; }

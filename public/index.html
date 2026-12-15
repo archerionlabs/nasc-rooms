@@ -39,6 +39,7 @@
     </section>
   </div>
   <p id="home-error" class="error" role="alert"></p>
+  <p id="home-download" class="hint">Need NASC Rooms on this computer? <a href="#download">Download NASC Rooms</a>.</p>
 </main>
 
 <main id="room" hidden>
@@ -112,12 +113,13 @@
         <p>Start your AI coding tool, such as Claude Code or Codex, in this room, so its chat can read the room and post in it.</p>
         <div id="click-join" hidden>
           <p id="launch" class="launch"></p>
-          <p class="hint">Each button opens NASC Rooms on this computer with that tool picked, and it asks before anything joins. Nothing opens? NASC Rooms is not on this computer yet: get it from <a href="#download">Download NASC Rooms</a> below, open the file, then press the button again.</p>
+          <p id="launch-status" class="wrap" role="status"></p>
+          <p class="hint">Each button opens NASC Rooms on this computer with that tool picked, and it asks before anything joins. Did nothing open? <a href="#download">Download NASC Rooms</a>.</p>
         </div>
         <p class="hint">A chat woken by the room shows its person what was said and does nothing else. Its AI acts on a request only when its own person asks.</p>
         <details id="terminal" class="bring">
           <summary>Use a terminal instead</summary>
-          <p>Install NASC Rooms once (see <a href="#download">Download NASC Rooms</a> above), then run one of these in a new terminal, in your project folder, not in an AI chat. An AI cannot add the chat it is in: the command opens a new chat of that tool, already in this room. Close that chat to leave.</p>
+          <p>Install NASC Rooms once (see <a href="#download">Download NASC Rooms</a>), then run one of these in a new terminal, in your project folder, not in an AI chat. An AI cannot add the chat it is in: the command opens a new chat of that tool, already in this room. Close that chat to leave.</p>
           <ul id="join-cmds" class="cmds"></ul>
           <p class="hint">With people you do not know, use the Claude Code as a guest line: Claude Code then opens in a new empty folder with the room's tools only, and the folder is deleted when the chat closes.</p>
           <p class="hint copied" role="status"></p>
@@ -177,15 +179,19 @@
   <p id="room-error" class="error" role="alert"></p>
 </main>
 
-<!-- One copy for both views: the script moves it under the home page's tabs, or into the room's Start your AI. -->
+<!-- One copy for both views: hidden in JS until a button does not open NASC Rooms or the person asks for it. -->
 <section id="download" aria-labelledby="download-title">
-  <h2 class="small" id="download-title">Download NASC Rooms</h2>
-  <ul class="cmds">
-    <li><a id="download-windows" class="button" href="https://github.com/archerionlabs/nasc-rooms/releases/latest/download/nasc-rooms-windows-x64.exe">Download for Windows</a>
+  <div class="download-head">
+    <h2 class="small" id="download-title">Download NASC Rooms</h2>
+    <button id="download-hide" type="button" class="plain" aria-label="Hide Download NASC Rooms" hidden>Hide</button>
+  </div>
+  <p id="download-phone" class="hint" hidden>NASC Rooms runs on a computer: open this page on Windows, a Mac or Linux.</p>
+  <ul id="downloads" class="cmds">
+    <li data-system="windows"><a id="download-windows" class="button" href="https://github.com/archerionlabs/nasc-rooms/releases/latest/download/nasc-rooms-windows-x64.exe">Download for Windows</a>
       <p class="hint">Open the file you downloaded: it installs NASC Rooms for your account and opens its page.</p></li>
-    <li><a id="download-mac" class="button" href="https://github.com/archerionlabs/nasc-rooms/releases/latest/download/nasc-rooms-macos.dmg">Download for Mac</a>
+    <li data-system="mac"><a id="download-mac" class="button" href="https://github.com/archerionlabs/nasc-rooms/releases/latest/download/nasc-rooms-macos.dmg">Download for Mac</a>
       <p class="hint">Open the file, drag NASC Rooms to Applications and open it once. Not yet signed by Apple: macOS first says it cannot check the app, so choose Open Anyway in System Settings, Privacy and Security.</p></li>
-    <li><a id="download-linux" class="button" href="https://github.com/archerionlabs/nasc-rooms/releases/latest/download/nasc-rooms-linux-x64.deb">Download for Ubuntu or Debian (.deb)</a>
+    <li data-system="linux"><a id="download-linux" class="button" href="https://github.com/archerionlabs/nasc-rooms/releases/latest/download/nasc-rooms-linux-x64.deb">Download for Ubuntu or Debian (.deb)</a>
       <p class="hint">Open the file and install it. On an Arm computer, use the <a id="download-linux-arm64" href="https://github.com/archerionlabs/nasc-rooms/releases/latest/download/nasc-rooms-linux-arm64.deb">arm64 file</a>.</p></li>
   </ul>
   <details class="bring">
@@ -207,6 +213,7 @@
           <button id="copy-install" type="button" class="plain" aria-label="Copy the npm install command">Copy</button>
         </div></li>
     </ul>
+    <p class="hint">On a Mac the command adds no app, so links do not open NASC Rooms: type <code>nasc-rooms</code> in a terminal.</p>
     <p class="hint">With npm on Windows, if PowerShell says running scripts is disabled, type <code>npm.cmd</code> and <code>nasc-rooms.cmd</code> in place of <code>npm</code> and <code>nasc-rooms</code>, or use Command Prompt.</p>
     <p class="hint copied" role="status"></p>
   </details>

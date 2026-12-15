@@ -9,7 +9,6 @@ import { VERSION } from './version.js';
 
 const STATIC = {
   '/room.js': ['room.js', 'text/javascript; charset=utf-8'],
-  '/launch.js': ['launch.js', 'text/javascript; charset=utf-8'], // the /open page's
   '/room.css': ['room.css', 'text/css; charset=utf-8'],
   '/privacy': ['privacy.html', 'text/html; charset=utf-8'],
   '/terms': ['terms.html', 'text/html; charset=utf-8'],
@@ -474,14 +473,12 @@ export function createHandler(env, policy, rooms, asset) {
       // it is: no analytics script added to a page whose privacy page says there is no tracking.
       if (request.method === 'GET' && (url.pathname === '/' || /^\/r\/[A-Za-z0-9]{1,12}$/.test(url.pathname)))
         return new Response(await asset('index.html'), { headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-transform' } });
-      // The page whose button opens NASC Rooms on the person's computer by a nasc-rooms:// link. /open/CODE names the room
-      // only on the official server, the one a link joins on, and never asks whether that room exists.
+      // Retired /open page: redirect /open/CODE on the official server to the room page, and anything else to home,
+      // never looking up the room and dropping query strings.
       const launch = request.method === 'GET' && /^\/open(?:\/([^/]*))?$/.exec(url.pathname);
       if (launch) {
         const code = url.origin === OFFICIAL && /^[A-Za-z0-9]{12}$/.test(launch[1] ?? '') ? launch[1].toUpperCase() : null;
-        const page = await new Response(await asset('launch.html')).text();
-        const html = code ? page.replace('href="nasc-rooms://open"', `href="nasc-rooms://join/${code}"`).replace('<p id="room" hidden></p>', `<p id="room">It opens room <span class="code">${code}</span>, and asks before it joins.</p>`) : page;
-        return new Response(html, { headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-transform' } });
+        return new Response(null, { status: 302, headers: { ...HEADERS, Location: code ? `/r/${code}` : '/', 'Cache-Control': 'no-store, no-transform' } });
       }
       if (request.method === 'GET' && STATIC[url.pathname]) {
         const [file, type] = STATIC[url.pathname];

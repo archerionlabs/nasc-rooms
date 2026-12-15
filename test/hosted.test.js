@@ -367,7 +367,7 @@ test('a key tried on a room that does not exist gets the same answer as a wrong 
   assert.equal(env.ROOM.stores.get(code).writes, writes); // a tool call is answered in words, and still writes nothing
 });
 
-test('at the official address /open/CODE names the room and links to it, reads the same for a room that does not exist, and asks no room', async () => {
+test('at the official address /open/CODE redirects to /r/CODE without asking any room, and /open or bad codes redirect to home', async () => {
   const { env, post } = setup();
   const [, { code }] = await post('/api/rooms');
   let other;
@@ -376,20 +376,15 @@ test('at the official address /open/CODE names the room and links to it, reads t
   const worker = createWorker(FREE);
   const get = async (path) => {
     const res = await worker.fetch(new Request(`${OFFICIAL}${path}`, { headers: { 'cf-connecting-ip': '203.0.113.5' } }), env);
-    return [res.status, await res.text()];
+    return [res.status, res.headers.get('location'), res.headers.get('cache-control'), await res.text()];
   };
-  const [status, real] = await get(`/open/${code.toLowerCase()}`);
-  assert.equal(status, 200);
-  assert.ok(real.includes(`<a id="launch" class="button" href="nasc-rooms://join/${code}">Open NASC Rooms</a>`), real);
-  assert.ok(real.includes(`<p id="room">It opens room <span class="code">${code}</span>, and asks before it joins.</p>`) && !real.includes('nasc-rooms://open'));
-  // A code no room has gives the same page with its own code, and no room's object is woken to find out.
-  const [, none] = await get(`/open/${other}`);
-  assert.equal(none.replaceAll(other, code), real);
+  assert.deepEqual(await get(`/open/${code.toLowerCase()}`), [302, `/r/${code}`, 'no-store, no-transform', '']);
+  // A code no room has redirects the same way, and no room's object is woken to find out.
+  assert.deepEqual(await get(`/open/${other}`), [302, `/r/${other}`, 'no-store, no-transform', '']);
   assert.equal(env.ROOM.live.has(other), false);
-  // No code, or one not shaped as a room code: the plain page.
-  for (const path of ['/open', '/open/ABCD2345EFG', '/open/ABCD2345EFGH1', '/open/ABCD-2345-EFG']) {
-    const [, html] = await get(path);
-    assert.ok(html.includes('href="nasc-rooms://open"') && html.includes('<p id="room" hidden></p>') && !html.includes('nasc-rooms://join'), path);
+  // No code, or one not shaped as a room code, or query strings: redirect to home.
+  for (const path of ['/open', '/open/', '/open/ABCD2345EFG', '/open/ABCD2345EFGH1', '/open/ABCD-2345-EFG', `/open/${code}?next=https://evil.example`]) {
+    assert.deepEqual(await get(path), [302, path.startsWith(`/open/${code}?`) ? `/r/${code}` : '/', 'no-store, no-transform', ''], path);
   }
 });
 

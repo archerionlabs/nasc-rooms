@@ -1868,15 +1868,14 @@ test('the name and the voice controls and settings are in Start, under who is in
   assert.ok(css.includes('.top-voice .talk { width: auto; min-height: 2.75rem;'));
 });
 
-test('the /open page and the room page lead with Download for Windows, the release file install.ps1 fetches, then the Mac and Linux files the release publishes; /open folds the room page\'s own install lines, word for word, under Prefer a command, and says only what is true on a Mac', () => {
-  const launch = readFileSync(new URL('../public/launch.html', import.meta.url), 'utf8');
+test('the page leads with Download for Windows, the release file install.ps1 fetches, then the Mac and Linux files the release publishes, marked with their systems, with the Mac terminal note kept', () => {
   const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const installer = readFileSync(new URL('../public/install.ps1', import.meta.url), 'utf8');
   // The address install.ps1 downloads from, with the name it gives the x64 program, which Windows on Arm runs too.
   const base = /'(https:\/\/github\.com\/[^']+\/releases\/latest\/download)'/.exec(installer)[1];
   assert.ok(installer.includes('$name = "nasc-rooms-windows-$arch.exe"') && installer.includes("@{ AMD64 = 'x64'; ARM64 = 'x64' }"));
   const download = `<a id="download-windows" class="button" href="${base}/nasc-rooms-windows-x64.exe">Download for Windows</a>`;
-  assert.ok(launch.includes(download) && index.includes(download));
+  assert.ok(index.includes(download));
   // The same address for the Mac app and the Linux packages, by the names release.yml gives them, and in that order.
   const release = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
   assert.ok(release.includes('--out dist/nasc-rooms-macos.dmg') && release.includes('DEB: nasc-rooms-linux-${{ matrix.arch }}.deb'));
@@ -1885,26 +1884,17 @@ test('the /open page and the room page lead with Download for Windows, the relea
     `<a id="download-linux" class="button" href="${base}/nasc-rooms-linux-x64.deb">Download for Ubuntu or Debian (.deb)</a>`,
     `<a id="download-linux-arm64" href="${base}/nasc-rooms-linux-arm64.deb">arm64 file</a>`,
   ];
-  for (const page of [launch, index]) {
-    const at = [download, ...others].map((a) => page.indexOf(a));
-    assert.ok(at.every((i, n) => i > (n ? at[n - 1] : -1)), at.join(' '));
-    // The Mac app is signed ad hoc until the release holds Apple's keys: no page may say it is signed.
-    assert.ok(page.includes('Not yet signed by Apple: macOS first says it cannot check the app, so choose Open Anyway in System Settings, Privacy and Security.'));
-  }
-  assert.ok(launch.indexOf(others[2]) < launch.indexOf('<details class="bring">\n      <summary>Prefer a command?</summary>') && !launch.includes('<!--'));
-  const folded = launch.slice(launch.indexOf('<details class="bring">'), launch.indexOf('</details>'));
-  for (const [label, line] of [['Install once, on Windows in PowerShell:', 'irm https://rooms.archerionlabs.com/install.ps1 | iex'], ['On a Mac or Linux:', 'curl -fsSL https://rooms.archerionlabs.com/install.sh | sh']]) {
-    assert.ok(index.includes(`<span class="tool">${label}</span>`) && index.includes(`>${line}</code>`), line);
-    assert.ok(folded.includes(`<span class="tool">${label}</span>`) && folded.includes(`<code>${line}</code>`), line);
-  }
-  assert.ok(folded.includes('<p class="hint">On a Mac the command adds no app, so links do not open NASC Rooms: type <code>nasc-rooms</code> in a terminal.</p>'));
-  // With no script the page is whole: one plain link to open it, every download shown, each marked with its system for
-  // the script, and no question whether it is installed; the lines the script fills or shows start empty or hidden.
-  assert.ok(launch.includes('<p><a id="launch" class="button" href="nasc-rooms://open">Open NASC Rooms</a></p>') && !/Installed\?|Not installed yet/.test(launch));
-  const list = launch.slice(launch.indexOf('<ul id="downloads" class="cmds">'), launch.indexOf('</ul>', launch.indexOf('<ul id="downloads"')));
+  const at = [download, ...others].map((a) => index.indexOf(a));
+  assert.ok(at.every((i, n) => i > (n ? at[n - 1] : -1)), at.join(' '));
+  // The Mac app is signed ad hoc until the release holds Apple's keys: no page may say it is signed.
+  assert.ok(index.includes('Not yet signed by Apple: macOS first says it cannot check the app, so choose Open Anyway in System Settings, Privacy and Security.'));
+  const list = index.slice(index.indexOf('<ul id="downloads" class="cmds">'), index.indexOf('</ul>', index.indexOf('<ul id="downloads"')));
   assert.deepEqual([...list.matchAll(/<li data-system="(\w+)">/g)].map((m) => m[1]), ['windows', 'mac', 'linux']);
-  assert.ok(!/ hidden/.test(list) && launch.includes('<p id="tried" class="wrap" role="status"></p>') && launch.includes('<p id="retry" class="hint" hidden>Did nothing open? <a href="#get">Download NASC Rooms</a></p>'));
-  assert.ok(launch.includes('<section id="get" aria-labelledby="get-title">') && launch.includes('<p id="phone" hidden>NASC Rooms runs on a computer: open this page on Windows, a Mac or Linux.</p>'));
+  assert.ok(!/ hidden/.test(list));
+  // Hide and the phone line start hidden in static HTML so a no-JS view shows no dead controls.
+  assert.ok(index.includes('<button id="download-hide" type="button" class="plain" aria-label="Hide Download NASC Rooms" hidden>Hide</button>'));
+  assert.ok(index.includes('<p id="download-phone" class="hint" hidden>NASC Rooms runs on a computer: open this page on Windows, a Mac or Linux.</p>'));
+  assert.ok(index.includes('<p class="hint">On a Mac the command adds no app, so links do not open NASC Rooms: type <code>nasc-rooms</code> in a terminal.</p>'));
 });
 
 test('a host can pick the code, and a code is 12 characters from the room alphabet', () => {
@@ -2062,14 +2052,14 @@ test('a link to #name opens that tab; to a part of a tab, as #download, opens th
   const picked = [];
   const tabsNow = { pick: (...a) => (picked.push(a), ['start', 'chat'].includes(a[0])) };
   const lobby = { id: 'lobby', dataset: { name: 'start' } };
-  const part = (panel) => ({ closest: (s) => (s === '[role="tabpanel"]' ? panel : null), scrollIntoView(o) { this.scrolled = o; }, hasAttribute: () => false, focus(o) { this.focused = [this.tabIndex, o]; } });
-  const parts = { download: part(lobby), 'home-error': part(null) };
+  const part = (id, panel) => ({ id, hidden: id === 'download', closest: (s) => (s === '[role="tabpanel"]' ? panel : null), scrollIntoView(o) { this.scrolled = o; }, hasAttribute: () => false, focus(o) { this.focused = [this.tabIndex, o]; } });
+  const parts = { download: part('download', lobby), 'home-error': part('home-error', null) };
   const document = { getElementById: (id) => parts[id] ?? null };
   let sized = 0;
   const goTo = new Function('document', 'tabsNow', 'sizeHead', `${source}\nreturn goTo;`)(document, tabsNow, () => sized++);
-  assert.deepEqual([goTo('chat', true), picked, parts.download.scrolled], [true, [['chat', true]], undefined]); // a tab: focused, by a link
+  assert.deepEqual([goTo('chat', true), picked, parts.download.scrolled, parts.download.hidden], [true, [['chat', true]], undefined, true]); // a tab: focused, by a link
   picked.length = 0;
-  assert.deepEqual([goTo('download', true), picked, parts.download.scrolled], [true, [['download', true], ['start', false, true]], { block: 'start' }]);
+  assert.deepEqual([goTo('download', true), picked, parts.download.scrolled, parts.download.hidden], [true, [['download', true], ['start', false, true]], { block: 'start' }, false]);
   assert.deepEqual(parts.download.focused, [-1, { preventScroll: true }]); // followed by the person: the focus goes with them
   assert.deepEqual([goTo('home-error'), parts['home-error'].scrolled, parts['home-error'].focused], [true, { block: 'start' }, undefined]); // a part in no tab, as on the home page; as the page opens, the focus stays
   assert.equal(sized, 2); // the header measured before each scroll to a part, which can come before its first measure
@@ -2225,11 +2215,10 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   assert.deepEqual(sections('home-tabs'), [['start', 'Start a room', 'start', false], ['join', 'Join', 'join', false]]);
   // Room tabs by the names a link gives them: #start, #chat.
   assert.deepEqual(sections('room-tabs'), [['lobby', 'Start', 'start', false], ['chat', 'Chat', 'chat', false]]);
-  // Download: one copy, after both views, not a tab, with its own heading; the script puts it under the home page's tabs,
-  // or in Start your AI before the terminal way.
-  assert.ok(html.indexOf('\n<section id="download" aria-labelledby="download-title">\n  <h2 class="small" id="download-title">Download NASC Rooms</h2>') > html.lastIndexOf('</main>') && html.split('id="download-windows"').length === 2 && html.split('id="install-win"').length === 2);
-  assert.ok(page.includes("$('home-error').after($('download'));\n  tabsNow = tabs($('home-tabs'), 'Start a room or join one', askedTab, $('top'));\n  goTo(askedTab);"));
-  assert.ok(page.includes("$('terminal').before($('download'));\n  tabsNow = tabs($('room-tabs'), 'Room', askedTab, $('top'));"));
+  // Download: one copy, after both views, not a tab, with its own heading; hidden in JS until needed or asked for.
+  assert.ok(html.indexOf('\n<section id="download" aria-labelledby="download-title">\n  <div class="download-head">\n    <h2 class="small" id="download-title">Download NASC Rooms</h2>') > html.lastIndexOf('</main>') && html.split('id="download-windows"').length === 2 && html.split('id="install-win"').length === 2);
+  assert.ok(page.includes("$('home-download').after($('download'));\n  setupDownload();\n  tabsNow = tabs($('home-tabs'), 'Start a room or join one', askedTab, $('top'));\n  goTo(askedTab);"));
+  assert.ok(page.includes("$('terminal').before($('download'));\n  setupDownload();\n  tabsNow = tabs($('room-tabs'), 'Room', askedTab, $('top'));"));
   // A link to #download, or any part of a tab, opens the tab it is in and brings the part into view: as the page opens,
   // once the room's content is in, and from a link on the page.
   assert.ok(page.includes("  const part = /^[a-z-]+$/.test(name ?? '') ? document.getElementById(name) : null;\n  const panel = part?.closest('[role=\"tabpanel\"]');"));
@@ -2280,7 +2269,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   assert.ok(page.includes("const said = (function up(el) { return el.querySelector(':scope > .copied') ?? up(el.parentElement); })(from.parentElement);"));
   // A link's #name is read before the address is cleaned of its #.
   assert.ok(page.indexOf("const askedTab = /^#[a-z-]+$/.test(location.hash) ? location.hash.slice(1) : null;") < page.indexOf("if (location.hash) history.replaceState(null, '', location.pathname + location.search);"));
-  assert.equal((html.match(/href="#download"/g) ?? []).length, 2); // Start your AI points at Download NASC Rooms twice
+  assert.equal((html.match(/href="#download"/g) ?? []).length, 3); // home fallback, Start your AI fallback, and terminal install line
   // New messages and notes count on their tabs; Start says how many AI chats the room has; a room that ended takes
   // nobody new, so Start your AI and the invite go; the voice notes show while the host allows notes or there are some.
   assert.ok(page.includes("addMessage(event.message), (seen = event.message.n), tabsNow.news('chat');") && page.includes("addNote(event.note), tabsNow.news('chat');"));

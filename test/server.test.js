@@ -777,28 +777,23 @@ both('a page in voice that closes leaves it at once, before the five-second coun
   });
 });
 
-both('the /open page links to nasc-rooms://open with the page policy and only its own script file, served with the same policy, and a server that is not the official one names no room in it', async (host) => {
+both('retired /open routes redirect with the page policy, never name a room on another server, and /launch.js is gone', async (host) => {
   await withServer(host, async ({ base, post }) => {
     const { code } = await post('/api/rooms');
     const page = async (path) => {
-      const res = await fetch(base + path);
+      const res = await fetch(base + path, { redirect: 'manual' });
       return [res.status, res.headers, await res.text()];
     };
-    // A link joins only on the official server, so here even a real room's code gives the plain page.
-    for (const path of ['/open', '/open/', `/open/${code}`, `/open/${code.toLowerCase()}`, '/open/ABCD2345EFG', '/open/ABCD2345EFGH1', '/open/%3Cscript%3E']) {
-      const [status, headers, html] = await page(path);
-      assert.equal(status, 200, path);
+    // A link joins only on the official server, so here even a real room's code redirects to home.
+    for (const path of ['/open', '/open/', `/open/${code}`, `/open/${code.toLowerCase()}`, '/open/ABCD2345EFG', '/open/ABCD2345EFGH1', '/open/%3Cscript%3E', '/open?x=1']) {
+      const [status, headers, body] = await page(path);
+      assert.equal(status, 302, path);
+      assert.equal(headers.get('location'), '/', path);
       for (const [name, value] of Object.entries(HEADERS)) assert.equal(headers.get(name), value, `${path} ${name}`);
-      assert.deepEqual([headers.get('content-type'), headers.get('cache-control')], ['text/html; charset=utf-8', 'no-store, no-transform'], path);
-      assert.ok(html.includes('<a id="launch" class="button" href="nasc-rooms://open">Open NASC Rooms</a>'), path);
-      // One script, a file of the page's own origin, which the policy already allows; no inline script or style.
-      assert.deepEqual(html.match(/<script[^>]*>/g), ['<script type="module" src="/launch.js">'], path);
-      assert.ok(html.includes('<p id="room" hidden></p>') && !html.includes(code) && !/<script>|style=|nasc-rooms:\/\/join|<input|<form/.test(html), path);
+      assert.equal(headers.get('cache-control'), 'no-store, no-transform', path);
+      assert.equal(body, '', path);
     }
-    const [status, headers, script] = await page('/launch.js');
-    assert.deepEqual([status, headers.get('content-type')], [200, 'text/javascript; charset=utf-8']);
-    for (const [name, value] of Object.entries(HEADERS)) assert.equal(headers.get(name), value, `launch.js ${name}`);
-    assert.equal(script, readFileSync(new URL('../public/launch.js', import.meta.url), 'utf8'));
+    assert.equal((await page('/launch.js'))[0], 404);
     for (const path of ['/open/a/b', '/open//x', '/opener']) assert.equal((await page(path))[0], 404, path);
   });
 });
@@ -1180,8 +1175,8 @@ both('the room page offers a button per AI tool, a nasc-rooms:// link with the r
     const html = await (await fetch(base)).text();
     const page = await (await fetch(`${base}/room.js`)).text();
     // In Start, under Start your AI and one sentence that says what it is for, hidden until room.js fills and shows it,
-    // with the line for when nothing opens pointing at Download NASC Rooms, under it in Start your AI.
-    assert.match(html, /<div id="connect">\s*<h2 class="small">Start your AI<\/h2>\s*<p>Start your AI coding tool, such as Claude Code or Codex, in this room, so its chat can read the room and post in it\.<\/p>\s*<div id="click-join" hidden>\s*<p id="launch" class="launch"><\/p>\s*<p class="hint">Each button opens NASC Rooms on this computer with that tool picked, and it asks before anything joins\. Nothing opens\? NASC Rooms is not on this computer yet: get it from <a href="#download">Download NASC Rooms<\/a> below, open the file, then press the button again\.<\/p>\s*<\/div>/);
+    // with a live status line and a fallback link to reveal Download NASC Rooms inline.
+    assert.match(html, /<div id="click-join" hidden>\s*<p id="launch" class="launch"><\/p>\s*<p id="launch-status" class="wrap" role="status"><\/p>\s*<p class="hint">Each button opens NASC Rooms on this computer with that tool picked, and it asks before anything joins\. Did nothing open\? <a href="#download">Download NASC Rooms<\/a>\.<\/p>\s*<\/div>/);
     // The main path is buttons: every command is folded, the join lines last in Start your AI under Use a terminal instead,
     // the install lines last in Download under Install from a terminal instead, and none is outside a fold.
     const fold = (summary, box) => {
@@ -1197,8 +1192,10 @@ both('the room page offers a button per AI tool, a nasc-rooms:// link with the r
     assert.equal((html.replace(join, '').replace(install, '').match(/<code/g) ?? []).length, 1); // the room's own link, beside Copy link
     // The one place the page builds such a link: on our server, on a computer, from the room's code and one tool's name,
     // as text in a link and nothing else. Elsewhere the terminal section shows open, since no button joins from there.
-    // A press posts the tool's name for the day's totals, and nothing else: no code, key or name.
-    assert.ok(page.includes("if (HOSTED && desktop(navigator)) {\n    $('launch').append(...Object.entries(LAUNCH).map(([tool, label]) => {\n      const button = Object.assign(document.createElement('a'), { className: 'button', href: `nasc-rooms://join/${code}/${tool}`, textContent: label });\n      // The day's totals count each press by its tool's name, and the page sends nothing else (worker/hosted.js).\n      button.addEventListener('click', () => fetch('/api/press', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tool }) }).catch(() => {}));\n      return button;\n    }));\n    $('click-join').hidden = false;\n  } else $('terminal').open = true;"), page);
+    // A press posts the tool's name for the day's totals, and nothing else, and watches for a browser hand-off.
+    assert.ok(page.includes("if (HOSTED && desktop(navigator)) {\n    $('launch').append(...Object.entries(LAUNCH).map(([tool, label]) => {\n      const button = Object.assign(document.createElement('a'), { className: 'button', href: `nasc-rooms://join/${code}/${tool}`, textContent: label });"), page);
+    assert.ok(page.includes("fetch('/api/press', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tool }) }).catch(() => {});"), page);
+    assert.ok(page.includes("stopLaunch = watchPress(window, document, (what) => {"), page);
     assert.deepEqual([page.split('nasc-rooms://join/').length, page.split("$('click-join').hidden").length], [2, 2]);
   });
 });
@@ -1218,7 +1215,7 @@ test('the room page\'s buttons name each tool by the names NASC Rooms takes in a
 
 test('the room page counts Windows, a Mac and Linux as computers that take the link, and no phone, tablet or Chromebook', () => {
   const page = readFileSync(new URL('../public/room.js', import.meta.url), 'utf8');
-  const desktop = new Function(`${/\nconst desktop = .+;\n/.exec(page)[0]}\nreturn desktop;`)();
+  const desktop = new Function(`${/\nfunction systemOf\([\s\S]+?\n\}\n/.exec(page)[0]}\n${/\nconst desktop = .+;\n/.exec(page)[0]}\nreturn desktop;`)();
   for (const [userAgent, maxTouchPoints, yes] of [
     ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0', 10, true], // a touch screen laptop
     ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15', 0, true],

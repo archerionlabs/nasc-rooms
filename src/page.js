@@ -181,13 +181,14 @@ export async function showPage(link, seam, hidden) {
       folder = b.folder === 'picked' ? picked : /^\d{1,3}$/.test(b.folder ?? '') ? recent[Number(b.folder)] : undefined;
       if (!folder || folderProblem(folder)) return 'Choose a folder.';
     }
-    return { act, server, code, folder: resolve(folder), args: joinArgs({ act, room, tool: tool.args, name: b.name, may: may.args, ignorePage: b.ignorePage === 'yes' }) };
+    return { act, server, code, ...(link && { fromLink: true }), folder: resolve(folder), args: joinArgs({ act, room, tool: tool.args, name: b.name, may: may.args, ignorePage: b.ignorePage === 'yes' }) };
   };
 
   // Runs the join the page asked for, and answers the page's wait with where its tab goes. With no terminal here, the
   // plan goes to `open --plan` in a terminal window of its own (link.js), by a file only this account reads, where the
   // join can ask its questions, its tool can run and its person can read why it failed, and which sends the browser to
-  // the room once there. The tab is told so, and this program ends, leaving nothing running that has no window.
+  // the room once a start or non-link join is in (a link join skips that and hands the tab `roomUrl` instead). The tab
+  // is told so, and this program ends, leaving nothing running that has no window.
   const run = async (p) => {
     report = new Promise((done) => (tell = done));
     if (!hidden) return runPlan(p, (room) => tell({ room }));
@@ -202,7 +203,7 @@ export async function showPage(link, seam, hidden) {
       tell({ failed: true, message: `No terminal window could be opened for the join, so nothing was joined. In a terminal, in ${p.folder}, type: ${COMMAND} ${typed(p.args)}` });
       return 1;
     }
-    tell({ window: true });
+    tell(p.fromLink ? { window: true, roomUrl: `${p.server}/r/${p.code}` } : { window: true });
     if (process.env.NASC_ROOMS_TABS === 'off') await ended(window); // the suite's runs here, in no window: wait for it
     return 0;
   };

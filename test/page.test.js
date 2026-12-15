@@ -446,14 +446,14 @@ test('on Linux, started with no terminal, a refusal is a desktop notification, a
   const run = open(undefined, { ...env, CODEX_THREAD_ID: 't1' }, { words: ['--hidden', 'nasc-rooms://join/abcd2345efgh'], noTerminal: true, home });
   const { api } = await run.page();
   assert.equal((await api('/api/go', { name: 'Kim', tool: 'claude-app', folder: '0' })).status, 200);
-  assert.deepEqual((await api('/api/room')).body, { window: true });
+  assert.deepEqual((await api('/api/room')).body, { window: true, roomUrl: 'http://127.0.0.1:9/r/ABCD2345EFGH' });
   assert.equal((await run.ended).status, 0);
   assert.equal(readFileSync(`${term}.mark`, 'utf8'), 'none');
   // NASC_ROOMS_HOME goes in by env, since a terminal may not pass its environment on.
   const [flag, env1, env2, node, script, word, planWord, file] = readFileSync(term, 'utf8').trim().split('\n');
   assert.deepEqual([flag, env1, env2, node, script, word, planWord], ['-e', '/usr/bin/env', `NASC_ROOMS_HOME=${home}`, process.execPath, cli, 'open', '--plan']);
   const plan = JSON.parse(readFileSync(`${term}.plan`, 'utf8'));
-  assert.deepEqual([file.startsWith(join(home, 'launch', 'plan-')), plan.folder, plan.args.slice(0, 2), readFileSync(`${term}.mode`, 'utf8').trim()], [true, folder, ['join', 'ABCD2345EFGH'], '600']);
+  assert.deepEqual([file.startsWith(join(home, 'launch', 'plan-')), plan.folder, plan.fromLink, plan.args.slice(0, 2), readFileSync(`${term}.mode`, 'utf8').trim()], [true, folder, true, ['join', 'ABCD2345EFGH'], '600']);
 });
 
 // Windows has no signals a test can send: there a kill ends a process outright.
@@ -483,4 +483,14 @@ test('on macOS and Linux the browser is sent a file only this account can read, 
   assert.equal(existsSync(join(launch, file)), false);
   await api('/api/cancel', {});
   assert.equal((await run.ended).status, 0);
+});
+
+test('a hidden join from a room link marks fromLink and does not reopen a duplicate room tab over the terminal window, while open.js offers a room link on the finished page', () => {
+  const link = readFileSync(new URL('../src/link.js', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../src/page.js', import.meta.url), 'utf8');
+  const openJs = readFileSync(new URL('../src/page/open.js', import.meta.url), 'utf8');
+  assert.ok(page.includes('...(link && { fromLink: true })'));
+  assert.ok(page.includes('tell(p.fromLink ? { window: true, roomUrl: `${p.server}/r/${p.code}` } : { window: true });'));
+  assert.ok(link.includes("runPlan(plan, (room) => !plan.fromLink && process.env.NASC_ROOMS_TABS !== 'off' && (process.platform === 'win32' || !room.includes('#')) && openUrl(room))"));
+  assert.ok(openJs.includes('else if (room.window && room.roomUrl) {') && openJs.includes('Open room ${spaced(choices.link.code)}'));
 });

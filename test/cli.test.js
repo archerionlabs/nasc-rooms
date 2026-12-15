@@ -2388,7 +2388,7 @@ test('started with no terminal, open hands the answer to a terminal window of it
     const page = await pageAt(file);
     assert.equal((await page.api('/api/choices')).body.hidden, true);
     assert.equal((await page.api('/api/go', { name: 'Kim', tool: 'claude', may: 'usual', folder: '0' })).status, 200);
-    assert.deepEqual((await page.api('/api/room')).body, { window: true });
+    assert.deepEqual((await page.api('/api/room')).body, { window: true, roomUrl: `${base}/r/${code}` });
     await until(() => existsSync(join(other, 'Kim.prompt')), 30_000);
     // The tool runs in the window's join, in the folder picked and in the room; the page's program listens no more, and
     // the file that carried the answer went as it was read.
@@ -2413,6 +2413,16 @@ test('started with no terminal, open hands the answer to a terminal window of it
     // Read once: the same file again finds nothing, and says so.
     const again = await command(['open', '--plan', plan], { home, dir }).ended;
     assert.deepEqual([again.status, again.out.trim()], [1, 'NASC Rooms: the answer from the page was not there any more, so nothing was joined. Answer on the page again.']);
+
+    // A non-link hidden start (as from the Start Menu): no roomUrl in /api/room, since open --plan opens the new room page itself.
+    const startFile = join(mkdtempSync(join(tmpdir(), 'nasc-rooms-page-')), 'address');
+    const started = command(['open', '--hidden'], { home, dir, env: { NASC_ROOMS_SERVER: base, NASC_ROOMS_TEST_PAGE: startFile } });
+    const startPage = await pageAt(startFile);
+    assert.equal((await startPage.api('/api/go', { act: 'start', where: 'official', shares: 'auto', name: 'Sam', tool: 'claude', may: 'usual', folder: '0' })).status, 200);
+    assert.deepEqual((await startPage.api('/api/room')).body, { window: true });
+    await until(() => existsSync(join(other, 'Sam.prompt')), 30_000);
+    writeFileSync(join(other, 'Sam.stop'), '');
+    assert.equal((await started.ended).status, 0);
   });
 });
 
@@ -2428,7 +2438,7 @@ test("a launcher's open --hidden reads none of the names an AI tool sets, which 
     const page = await pageAt(file);
     assert.equal((await page.api('/api/choices')).body.hidden, true);
     assert.equal((await page.api('/api/go', { name: 'Kim', tool: 'claude', may: 'usual', folder: '0' })).status, 200);
-    assert.deepEqual((await page.api('/api/room')).body, { window: true });
+    assert.deepEqual((await page.api('/api/room')).body, { window: true, roomUrl: `${base}/r/${code}` });
     // The join, which stops in an AI tool's shell, ran: the tool is in the room.
     await until(() => existsSync(join(other, 'Kim.prompt')), 30_000);
     assert.deepEqual(chats(), ['Kim']);

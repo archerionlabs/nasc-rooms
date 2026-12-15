@@ -327,7 +327,10 @@ $('go').addEventListener('click', async () => {
   // A browser can give up on a long wait, as while the window asks something: then the join may still be going on there.
   const room = await call('room').catch(() => ({ lost: true }));
   if (room.room) location.replace(room.room);
-  else if (room.window) say('The join goes on in a new NASC Rooms window: look for it on your taskbar. It may ask you something there. Your room\'s page opens in this browser once you are in. This page is done, and you can close it.');
+  else if (room.window && room.roomUrl) {
+    const link = Object.assign(document.createElement('a'), { href: room.roomUrl, textContent: `Open room ${spaced(choices.link.code)}` });
+    $('note').replaceChildren('The join goes on in a new NASC Rooms window: look for it on your taskbar. It may ask you something there. This page is done, and you can close it and return to your room tab, or ', link, '.');
+  } else if (room.window) say('The join goes on in a new NASC Rooms window: look for it on your taskbar. It may ask you something there. Your room\'s page opens in this browser once you are in. This page is done, and you can close it.');
   else if (room.lost) say('This page stopped waiting for the room. Look at the NASC Rooms window: the join may still be running there.');
   else if (room.message) fail(room.message);
   else if (choices.hidden) fail('The join did not start, so nothing was joined. Open NASC Rooms again to try once more.'); // there is no window to look at

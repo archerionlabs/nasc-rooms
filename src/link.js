@@ -1,7 +1,6 @@
 // nasc-rooms open, alone or with a room page's nasc-rooms://join/CODE or nasc-rooms://join/CODE/TOOL link, which anyone can
 // send: it takes only the code and, from its own fixed list, the tool, which only picks the tool on the page, and asks on a
-// page in the browser (page.js) before anything is joined. A nasc-rooms://open link,
-// from the server's /open page, is open alone. Started with no terminal, as a link, a menu entry or a shortcut starts
+// page in the browser (page.js) before anything is joined. A nasc-rooms://open link is open alone. Started with no terminal, as a link, a menu entry or a shortcut starts
 // it (`hidden`; on Windows the registered command and the Start Menu entry add the word --hidden, since conhost.exe's
 // headless mode, which keeps the console window from showing, still gives it a console), the page is all a person
 // sees: what it would print for them goes in a message box or a notification too, and the start or join they answer
@@ -58,7 +57,8 @@ export async function enter() {
 
 // The page's answer, which page.js leaves in launch/plan-*.json for `open --plan FILE` in a terminal window of its own:
 // the start or join runs there, where its tool can run and its questions be answered, a failure waits for Enter, and
-// the browser is sent to the room once the join is in. The file goes as it is read. Only page.js names such a file: a
+// the browser is sent to the room once a start or non-link join is in (a join from a room link skips reopening the room
+// page so focus stays on the terminal window). The file goes as it is read. Only page.js names such a file: a
 // link is one word that starts with the scheme, so it can neither be --plan nor put words ahead of it. `refuse` is
 // openLink's, so a refusal here waits for Enter, or with no terminal is shown to the person, as any other.
 async function runPlanFile(file, person, refuse) {
@@ -72,7 +72,8 @@ async function runPlanFile(file, person, refuse) {
   if (!plan) return refuse('NASC Rooms: the answer from the page was not there any more, so nothing was joined. Answer on the page again.');
   // Nothing is printed here: the tool may have the window by now. A new room's address holds its admin key, which on
   // macOS and Linux would show on a command line other accounts can read, so there it is only in the join's own lines.
-  process.exitCode = await runPlan(plan, (room) => process.env.NASC_ROOMS_TABS !== 'off' && (process.platform === 'win32' || !room.includes('#')) && openUrl(room));
+  // A join started from a room link already has that room's page open, so do not open a second tab over the new terminal window.
+  process.exitCode = await runPlan(plan, (room) => !plan.fromLink && process.env.NASC_ROOMS_TABS !== 'off' && (process.platform === 'win32' || !room.includes('#')) && openUrl(room));
   if (process.exitCode && person) await enter();
 }
 
