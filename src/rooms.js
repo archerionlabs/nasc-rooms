@@ -160,7 +160,7 @@ export class Rooms {
     const t = this.now();
     const voiceOn = Boolean(voice);
     const room = {
-      code, adminKey: newKey(), owner, createdAt: t, lastAt: t, locked: false, wake, share,
+      code, adminKey: newKey(), owner, createdAt: t, lastAt: t, locked: false, ignorePage: false, wake, share,
       chats: new Map(), gone: new Map(), messages: [], aiStreak: 0, listeners: new Set(), chars: 0, voice: voiceOn, pages: new Map(),
       transcribe: voiceOn && Boolean(transcribe), notes: [], heard: 0,
       limit: limit && { warn: '', ended: 'It reached its time limit.', ...limit, warned: false, over: false },
@@ -281,10 +281,10 @@ export class Rooms {
     if (room.locked && !sameKey(adminKey, room.adminKey)) throw new RoomError('locked', 'This room is locked. Only joined chats and the person who started it can post.');
     const from = cleanName(name, this.limits.nameChars, (t) => this.#scrub(room, t)) || 'Guest';
     if (posesAsServer(from)) throw new RoomError('bad_name', SERVER_NAME);
-    return this.#add(room, { from, role: 'person', text, by: null, via: 'page' });
+    return this.#add(room, { from, role: 'person', text, by: null, via: 'page', ...(room.ignorePage && { ignored: true }) });
   }
 
-  #add(room, { from, role, text, by, via }) {
+  #add(room, { from, role, text, by, via, ignored }) {
     let body = cleanText(text);
     if (!body) return false;
     // A notice is not a turn. The room says once that it is full, so nobody takes the silence for a broken chat.
@@ -299,7 +299,7 @@ export class Rooms {
     // Said out loud, not dropped quietly: the sender should know the turn did not land.
     const full = this.#holdText(room, body);
     if (full) throw new RoomError('full', full);
-    const msg = { n: room.messages.length + 1, from, role, text: body, at: this.now(), by, via };
+    const msg = { n: room.messages.length + 1, from, role, text: body, at: this.now(), by, via, ...(ignored && { ignored: true }) };
     room.messages.push(msg);
     // Used, for good, once anyone has joined it or written in it, by whatever route: every join and every message
     // passes here or through join. The hosted server gives a day's start back only for a room never used.
@@ -367,10 +367,10 @@ export class Rooms {
     this.#emit(room, { type: 'message', message: publicMessage(msg) });
   }
 
-  // What this chat has yet to read, which is also all that can wake it. A chat that ignores the page gets none of
-  // what was typed there, the host's posts included; `read` still moves its cursor past them.
+  // What this chat has yet to read, which is also all that can wake it. A chat that ignores the page, or a room whose
+  // host blocked browser chat, gets none of what was typed there, the host's posts included; `read` still moves its cursor past them.
   unread(room, chat) {
-    return room.messages.slice(chat.cursor).filter((m) => m.by !== chat.key && (m.role !== 'notice' || m.wakeFor) && !(chat.ignorePage && m.via === 'page'));
+    return room.messages.slice(chat.cursor).filter((m) => m.by !== chat.key && (m.role !== 'notice' || m.wakeFor) && !((chat.ignorePage || room.ignorePage || m.ignored) && m.via === 'page'));
   }
 
   read(code, key) {
@@ -411,6 +411,15 @@ export class Rooms {
     const room = this.admin(code, adminKey);
     if (on === undefined) return;
     room.locked = !!on;
+    this.#emit(room, { type: 'state' });
+  }
+
+  // Lets the host turn browser chat messages for AIs on or off while the room runs.
+  // A chat that joined with --ignore-page keeps ignoring page messages either way.
+  setPageChat(code, adminKey, on) {
+    const room = this.admin(code, adminKey);
+    if (room.limit?.over) throw new RoomError('over', `That room has ended. ${room.limit.ended}`.trim());
+    room.ignorePage = !on;
     this.#emit(room, { type: 'state' });
   }
 
@@ -596,7 +605,7 @@ export class Rooms {
   state(room) {
     const { limit } = room;
     return {
-      code: room.code, locked: room.locked, wake: room.wake, share: room.share,
+      code: room.code, locked: room.locked, ...(room.ignorePage && { ignorePage: true }), wake: room.wake, share: room.share,
       quiet: room.aiStreak >= this.limits.aiStreak, // waiting for a person to type
       watching: room.listeners.size, // room pages following it live: how many, never who
       chats:[...room.chats.values()].map((c) => ({ name: c.name, tool: c.tool, paused: c.paused, wakeable: c.wakeable, connected: c.connected, ...(c.ignorePage && { ignorePage: true }) })),

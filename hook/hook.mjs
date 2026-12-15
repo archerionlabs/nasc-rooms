@@ -51,6 +51,8 @@ export const WAKE = `${OURS} new messages in room`;
 // the line in the chat as if the person typed it, so theirs is short, and the first prompt and the
 // read's own text say the rest. It holds no shell character: Codex takes it through a command line.
 const wakeLine = (state, shown) => `${WAKE} ${state.room}. ${shown ? 'Call room_read.' : 'Call room_read, then reply with exactly the text between its two lines of equals signs, word for word, so your person sees what was said.'}`;
+export const ENDED = `${OURS} room `;
+const endLine = (room) => `${ENDED}${room} has ended, so this chat left it and is no longer sharing. Tell your person in one line that the room ended.`;
 // The person talking to their own AI: not shared, and neither is the answer of that turn.
 const ASIDE = /^aside:/i;
 const HOUR = 3_600_000;
@@ -84,7 +86,8 @@ const load = (id, unreadable = null) => {
 // a notice the tool writes itself that holds that line, as Claude Code wraps a wake that waited behind another turn.
 const NOTICE = /^<(task-notification|system-reminder|system_notification)[\s>]/;
 const isWake = (state, text) =>
-  text.includes(WAKE) && Boolean(state?.ringing || (state?.room && (text.startsWith(`${WAKE} ${state.room}.`) || (NOTICE.test(text) && text.includes(`${WAKE} ${state.room}.`)))));
+  (text.includes(WAKE) && Boolean(state?.ringing || (state?.room && (text.startsWith(`${WAKE} ${state.room}.`) || (NOTICE.test(text) && text.includes(`${WAKE} ${state.room}.`)))))) ||
+  (text.includes(ENDED) && Boolean(state?.ringing || (state?.endedRoom && (text.startsWith(`${ENDED}${state.endedRoom} has ended`) || (NOTICE.test(text) && text.includes(`${ENDED}${state.endedRoom} has ended`))))));
 // A wake rung in the last 90 seconds that has not yet arrived as its own prompt, or as the turn Claude Code starts
 // when its hook exits. Typing then may be held: the woken turn can still be queued behind it. Any other typing is
 // the person's own turn. A ring with no time, as `prompted` notes for a wake that arrived with no ring under way,
@@ -350,16 +353,25 @@ async function listen(id, here) {
     if (res.status === 404) {
       // The room ended or this chat was removed. Only the current listener records that. An older
       // one finishing its last poll holds a stale copy, and writing it back would undo what has
-      // happened since, the guard's flag included.
-      locked(id, () => {
+      // happened since, the guard's flag included. Wake the chat once so it tells its person the room ended.
+      const endedRoom = locked(id, () => {
         const now = load(id);
-        if (now?.listener === me) {
-          delete now.room;
-          delete now.key;
-          save(id, now);
+        if (now?.listener !== me) return null;
+        const room = now.room;
+        delete now.room;
+        delete now.key;
+        const wake = Boolean(room && live(now) && !now.typed?.length && !now.aside && !here?.());
+        if (wake) {
+          const t = Date.now();
+          now.woken = true;
+          now.ringing = true;
+          now.rung = t;
+          now.endedRoom = room;
         }
+        save(id, now);
+        return wake ? room : null;
       });
-      return false;
+      return endedRoom ? { ended: endedRoom } : false;
     }
     if (res.status !== 200) {
       if (++fails > 60) return false;
@@ -408,7 +420,17 @@ async function stop(tool, launch, hookArgs) {
   let state, joining, aside, woken, typed;
   const mine = Boolean(id) && locked(id, () => {
     state = load(id);
-    if (!state || state.launch !== launch || !live(state)) return false;
+    if (!state || state.launch !== launch) return false;
+    if (!live(state)) {
+      // A room-end wake turn finishing right after a desktop-app helper cleaned up still clears its own guard marks.
+      if (state.endedRoom && state.ringing !== 'typed') {
+        delete state.woken;
+        delete state.ringing;
+        delete state.endedRoom;
+        save(id, state);
+      }
+      return false;
+    }
     ({ joining, aside } = state);
     // A turn a room message started only shows the room to its person, and its reply never goes back to
     // the room. Where the marks cannot say whose turn ended, a reply that opens as room_read's block does
@@ -422,7 +444,10 @@ async function stop(tool, launch, hookArgs) {
     // Whatever started this turn, it is over. But if the person typed after a wake rang and before it arrived, this
     // turn was theirs and the woken one may still be queued: it stays held, however long this turn took, until the
     // next typed prompt.
-    if (state.ringing !== 'typed') delete state.woken;
+    if (state.ringing !== 'typed') {
+      delete state.woken;
+      delete state.endedRoom;
+    }
     delete state.ringing;
     typed = state.typed ?? [];
     // Take over as this chat's listener before anything slow. An older listener still in its poll
@@ -486,7 +511,23 @@ async function stop(tool, launch, hookArgs) {
   }
   // Claude Code keeps this hook running in the background and wakes the chat when it exits with 2.
   // The OpenCode plugin does the same. Devin wakes it when this answers block.
-  if (tool === 'devin' ? await listenDevin(id, input) : await listen(id)) {
+  const outcome = tool === 'devin' ? await listenDevin(id, input) : await listen(id);
+  if (outcome?.ended) {
+    if (tool === 'claude' || tool === 'devin')
+      try {
+        locked(id, () => {
+          const now = load(id);
+          if (now?.ringing === true) save(id, { ...now, rang: Date.now() });
+        });
+      } catch {}
+    if (tool === 'devin') {
+      await emit(process.stdout, JSON.stringify({ decision: 'block', reason: endLine(outcome.ended) }));
+      return 0;
+    }
+    await emit(process.stderr, endLine(outcome.ended));
+    return 2;
+  }
+  if (outcome) {
     // Claude Code starts the woken turn as this hook exits, and Devin as it answers, so the wake has arrived: typing
     // from here on is the person's. Not when the person typed as it rang, since the woken turn may then wait behind theirs.
     if (tool === 'claude' || tool === 'devin')
@@ -666,7 +707,7 @@ async function prompted(launch) {
   // prompt in a wrapper tag (Copilot's is system_notification). It is not the person's typing, and
   // it does not hand the turn back. Check the raw prompt so user-pasted XML never poses as a tool notice.
   const notice = NOTICE.test(raw);
-  const mentionsWake = raw.includes(WAKE);
+  const mentionsWake = raw.includes(WAKE) || raw.includes(ENDED);
   const ours = mentionsWake || text.startsWith(OURS);
   const adopted = ours && adopt(launch, text);
   const saved = locked(input.session_id, () => {
@@ -676,9 +717,15 @@ async function prompted(launch) {
     // join killed mid-wake goes, or the chat would be held until undo. Not for a wake or a notice, not while a wake
     // may still be on its way, and only when the join is surely gone.
     if (!live(state)) {
-      if ((state.woken || state.ringing) && !isWake(state, raw) && !notice && !waiting(state) && gone(state)) {
+      if (state.endedRoom && isWake(state, raw)) {
+        state.woken = true;
+        state.ringing = true;
+        state.rang = Date.now();
+        save(input.session_id, state);
+      } else if ((state.woken || state.ringing) && !isWake(state, raw) && !notice && !waiting(state) && gone(state)) {
         delete state.woken;
         delete state.ringing;
+        delete state.endedRoom;
         save(input.session_id, state);
       }
       return false;
@@ -820,12 +867,35 @@ export function startDetached(args, cwd) {
 export async function listenCodex(id, proofMs = 90_000) {
   // The id goes into a shell command below, so it must be a plain id and nothing else.
   if (!/^[\w-]+$/.test(id ?? '')) return 0;
-  while (await listen(id)) {
+  for (;;) {
+    const outcome = await listen(id);
+    if (!outcome) return 0;
+    const state = load(id);
+    if (outcome.ended) {
+      const asked = Date.now();
+      const r = spawnSync(`${state?.codex ? `"${state.codex}"` : 'codex'} queue --thread ${id} --message "${endLine(outcome.ended)}"`, { shell: true, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
+      if (r.status === 0) {
+        for (let t = 0; t < proofMs && !(load(id)?.rang >= asked) && load(id)?.endedRoom === outcome.ended; t += 500) await sleep(500);
+      } else {
+        log(`codex queue failed (${r.error?.message ?? `exit ${r.status}`}), is codex on PATH? ${String(r.stderr ?? '').trim().slice(0, 300)}`);
+      }
+      try {
+        locked(id, () => {
+          const now = load(id);
+          if (now?.endedRoom === outcome.ended && !(now.rang >= asked)) {
+            delete now.woken;
+            delete now.ringing;
+            delete now.endedRoom;
+            save(id, now);
+          }
+        });
+      } catch {}
+      return 0;
+    }
     const asked = Date.now();
     // codex is a .cmd shim on Windows, so it goes through the shell. The line holds no shell characters. By the
     // full path its join found, never one in the project that the chat's own PATH can hold; by name only when
     // the join found none, as a Codex app join on a computer with no codex command.
-    const state = load(id);
     const r = spawnSync(`${state?.codex ? `"${state.codex}"` : 'codex'} queue --thread ${id} --message "${wakeLine(state, true)}"`, { shell: true, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
     if (r.status !== 0) log(`codex queue failed (${r.error?.message ?? `exit ${r.status}`}), is codex on PATH? ${String(r.stderr ?? '').trim().slice(0, 300)}`);
     for (let t = 0; t < proofMs && !(load(id)?.rang >= asked); t += 500) await sleep(500);
@@ -839,15 +909,16 @@ export async function listenCodex(id, proofMs = 90_000) {
     if (!lost) return 0;
     log(`a queued wake did not arrive within ${proofMs / 1000} seconds; listening again`);
   }
-  return 0;
 }
 
 // Copilot's extension (copilot.mjs) runs this each time its chat goes idle, after the turn-end hook
 // has shared the turn. Exit 2 means wake now: the turn is already marked as woken for the guard, and
 // the wake line, the one thing printed, is what the extension sends in. Copilot shows it as typed.
 async function listenCopilot(id, launch) {
-  if (load(id)?.launch !== launch || !(await listen(id))) return 0;
-  await emit(process.stdout, wakeLine(load(id), true));
+  if (load(id)?.launch !== launch) return 0;
+  const outcome = await listen(id);
+  if (!outcome) return 0;
+  await emit(process.stdout, outcome.ended ? endLine(outcome.ended) : wakeLine(load(id), true));
   return 2;
 }
 

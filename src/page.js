@@ -9,13 +9,13 @@ import { createServer } from 'node:http';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { HEADERS, ROOM_CODE } from './rooms.js';
-import { COMMAND, envBypass, HOME, LOCAL, originOf, serverOf, TOOLS, TYPED_CODE } from './cli-env.js';
-import { cleanups, putAllBack } from './folder.js';
+import { HEADERS, LOOPBACK, OFFICIAL, ROOM_CODE } from './rooms.js';
+import { cliArgs, COMMAND, envBypass, HOME, LOCAL, originOf, serverOf, TOOLS, TYPED_CODE } from './cli-env.js';
+import { cleanups, codexHooksTrusted, gitTracks, putAllBack } from './folder.js';
 import { NAME } from './preflight.js';
 import { savedRoom } from './room-client.js';
 import { singleProgram } from './runtime.js';
-import { alertPerson, browseFolder, dropTyped, ended, folderProblem, joinArgs, launch, openTerminal, openUrl, recentFolders, toolChoices, typed } from './terminal.js';
+import { alertPerson, browseFolder, dropTyped, ended, folderProblem, joinArgs, launch, openTerminal, openUrl, recentFolders, startHidden, toolChoices, typed } from './terminal.js';
 
 // In src/page, so the hosted site, which serves public/, never serves them.
 const FILES = {
@@ -45,10 +45,14 @@ export const fromDiskImage = (path, platform = process.platform) => platform ===
 // Runs the start or join a plan names, in this console, as a child that reports its room on an IPC channel, and hands
 // `room` the room page's address, built here from this program's own server value and checked values, so a room
 // server's reply cannot send the browser anywhere else. Resolves with its exit code.
-export async function runPlan(p, room) {
-  await dropTyped(process.stdin); // keys typed in this window before now are no answer to anything the join asks
-  console.log('\nNASC Rooms: your answers came from the page, so the join starts here, in this window.');
-  const child = launch(p.args, p.folder, true);
+export async function runPlan(p, room, onErr) {
+  if (!p.background) {
+    await dropTyped(process.stdin); // keys typed in this window before now are no answer to anything the join asks
+    console.log('\nNASC Rooms: your answers came from the page, so the join starts here, in this window.');
+  }
+  const child = launch(p.args, p.folder, true, { background: Boolean(p.background) });
+  let err = '';
+  if (p.background && child.stderr) child.stderr.setEncoding('utf8').on('data', (d) => err.length < 4000 && (err += d));
   // One message is all the channel is for. Let go of it then, or when the join ends: a program the join started that
   // kept a copy of it must not keep this one running.
   const letGo = () => child.connected && child.disconnect();
@@ -59,6 +63,7 @@ export async function runPlan(p, room) {
   });
   const code = await ended(child);
   letGo();
+  if (code && err.trim()) onErr?.(err.trim());
   return code;
 }
 
@@ -187,29 +192,48 @@ export async function showPage(link, seam, hidden) {
       folder = b.folder === 'picked' ? picked : /^\d{1,3}$/.test(b.folder ?? '') ? recent[Number(b.folder)] : undefined;
       if (!folder || folderProblem(folder)) return 'Choose a folder.';
     }
-    return { act, server, code, ...(link && { fromLink: true }), folder: resolve(folder), args: joinArgs({ act, room, tool: tool.args, name: b.name, may: may.args, ignorePage: b.ignorePage === 'yes' }) };
+    const resolved = resolve(folder);
+    const customServer = server !== OFFICIAL && !LOOPBACK.includes(new URL(server).hostname);
+    // Desktop-app joins run in the background without an extra console window when no interactive trust/warning prompt is needed.
+    // On macOS and Linux a new room's admin URL stays in the terminal so the admin key never goes on an open command line.
+    const background =
+      hidden &&
+      !customServer &&
+      (process.platform === 'win32' || act !== 'start') &&
+      encodeURIComponent(resolved).length < 120 &&
+      ((tool.key === 'claude-app' && !gitTracks(resolved, '.mcp.json')) || (tool.key === 'codex-app' && codexHooksTrusted(resolved)));
+    return {
+      act, server, code, ...(link && { fromLink: true }), ...(background && { background: true, app: tool.key }),
+      folder: resolved, args: joinArgs({ act, room, tool: tool.args, name: b.name, may: may.args, ignorePage: b.ignorePage === 'yes' }),
+    };
   };
 
   // Runs the join the page asked for, and answers the page's wait with where its tab goes. With no terminal here, the
-  // plan goes to `open --plan` in a terminal window of its own (link.js), by a file only this account reads, where the
-  // join can ask its questions, its tool can run and its person can read why it failed, and which sends the browser to
-  // the room once a start or non-link join is in (a link join skips that and hands the tab `roomUrl` instead). The tab
-  // is told so, and this program ends, leaving nothing running that has no window.
+  // plan goes to `open --plan` in a terminal window of its own (link.js), or hidden in the background for desktop-app
+  // joins that need no terminal prompts, by a file only this account reads. It sends the browser to the room once a start
+  // or non-link join is in (a link join skips that and hands the tab `roomUrl` instead). The tab is told so, and this
+  // program ends, leaving nothing running that has no window unless it is holding a desktop-app join until the room ends.
   const run = async (p) => {
     report = new Promise((done) => (tell = done));
     if (!hidden) return runPlan(p, (room) => tell({ room }));
     const file = join(HOME, 'launch', `plan-${randomBytes(8).toString('hex')}.json`);
     writeFileSync(file, JSON.stringify(p), { mode: 0o600, flag: 'wx' });
-    const window = openTerminal(['open', '--plan', file], p.folder);
+    const window = p.background && process.env.NASC_ROOMS_TABS !== 'off'
+      ? startHidden(process.execPath, [...cliArgs, 'open', '--plan-bg', file], p.folder)
+      : openTerminal(['open', '--plan', file], p.folder);
     // The window has run once its program took the file, which it deletes as it reads it: the program that opens it
     // (rundll32, open) starting says nothing about that.
     for (const until = Date.now() + 30_000; window?.pid && existsSync(file) && Date.now() < until; ) await sleep(250);
     if (existsSync(file)) {
       rmSync(file, { force: true });
-      tell({ failed: true, message: `No terminal window could be opened for the join, so nothing was joined. In a terminal, in ${p.folder}, type: ${COMMAND} ${typed(p.args)}` });
+      tell({ failed: true, message: `No ${p.background ? 'background join' : 'terminal window'} could be started for the join, so nothing was joined. In a terminal, in ${p.folder}, type: ${COMMAND} ${typed(p.args)}` });
       return 1;
     }
-    tell(p.fromLink ? { window: true, roomUrl: `${p.server}/r/${p.code}` } : { window: true });
+    tell(
+      p.background
+        ? { background: true, app: p.app, ...(p.fromLink && { roomUrl: `${p.server}/r/${p.code}` }) }
+        : p.fromLink ? { window: true, roomUrl: `${p.server}/r/${p.code}` } : { window: true },
+    );
     if (process.env.NASC_ROOMS_TABS === 'off') await ended(window); // the suite's runs here, in no window: wait for it
     return 0;
   };

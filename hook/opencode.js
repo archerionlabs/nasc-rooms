@@ -4,7 +4,7 @@
 // OpenCode calls every export of this file as a plugin, so it exports nothing else.
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { wakeFor, WAKE } from './hook.mjs';
+import { wakeFor, WAKE, ENDED } from './hook.mjs';
 
 const HOOK = fileURLToPath(new URL('hook.mjs', import.meta.url));
 // OpenCode names an MCP tool server_tool. Any other tool goes as opencode:name, which a woken turn
@@ -96,7 +96,7 @@ export const NascRoomsPlugin = async ({ client, directory }) => {
         const answer = Object.values(answers.get(id)?.text ?? {}).join('\n');
         // Shares the turn, then listens for the room, as the Claude Code hook does. Exit 2 means wake now.
         const { code, err } = await hook('opencode', launch, { session_id: id, last_assistant_message: answer });
-        const line = code === 2 && err.split(/\r?\n/).find((l) => l.startsWith(WAKE));
+        const line = code === 2 && err.split(/\r?\n/).find((l) => l.startsWith(WAKE) || l.startsWith(ENDED));
         // The wake line is all that is ever sent in. It holds no key and no room text.
         if (line) await client.session.promptAsync({ path: { id }, body: { parts: [{ type: 'text', text: line }] } });
       } catch {}

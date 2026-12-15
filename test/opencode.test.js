@@ -214,10 +214,17 @@ test('a turn end shares the last answer once, and a room message wakes the chat 
     const third = turn('k1', 'In the keychain.', { text: 'Summary: the person asked about passwords before joining.', summary: true });
     await until(() => got.length >= 3);
     assert.deepEqual(got[2], [{ role: 'person', text: 'and where is it kept?' }, { role: 'ai', text: 'In the keychain.' }]);
-    ended = true; // the room ends: the listener stops
+    ended = true; // the room ends: the listener wakes once to tell the person, guards that turn, and stops cleanly after
     await Promise.all([second, third]);
     assert.equal(got.length, 3);
-    assert.equal(sent.length, 1);
+    assert.deepEqual(sent, [
+      { path: { id: 'k1' }, body: { parts: [{ type: 'text', text: `${WAKE} ABCD2345EFGH. Call room_read.` }] } },
+      { path: { id: 'k1' }, body: { parts: [{ type: 'text', text: 'NASC Rooms: room ABCD2345EFGH has ended, so this chat left it and is no longer sharing. Tell your person in one line that the room ended.' }] } },
+    ]);
+    await say('k1', sent[1].body.parts[0].text);
+    assert.equal(stateOf('k1').woken, true);
+    await turn('k1', 'Room ABCD2345EFGH has ended.');
+    assert.deepEqual([sent.length, stateOf('k1').woken], [2, undefined]);
   } finally {
     ended = true;
     await sleep(500); // a listener still running hears the room end, rather than retrying a closed server for minutes

@@ -121,11 +121,13 @@ test('the extension sends nothing unless the listener rang for this chat of this
     const other = wakeable('n1', 'cp-other');
     await idle(other);
     assert.equal(waitsFor('b'.repeat(32)), 0); // it never listened
-    // The room is gone: the listener stops, and the chat is out of it.
+    // The room is gone: the listener wakes the chat once so it tells its person, marks the turn woken, and leaves the room; a second idle sends nothing.
     await enter('n2', 'cp2', 'c'.repeat(32));
     const gone = wakeable('n2');
     await idle(gone);
-    assert.equal(stateOf('n2').room, undefined);
+    assert.deepEqual([stateOf('n2').room, stateOf('n2').woken, gone.sent], [undefined, true, [{ prompt: 'NASC Rooms: room ABCD2345EFGH has ended, so this chat left it and is no longer sharing. Tell your person in one line that the room ended.' }]]);
+    await idle(gone);
+    assert.equal(gone.sent.length, 1);
     // The person has typed into a new turn when the room has news: that turn is theirs, and its end listens again.
     await enter('n3', 'cp2', 'd'.repeat(32));
     await hook(['typed', 'cp2'], { sessionId: 'n3', prompt: 'fix the bug' });
@@ -147,7 +149,7 @@ test('the extension sends nothing unless the listener rang for this chat of this
     // A node that is not there: nothing is sent and nothing breaks.
     const lost = wakeable('n5', 'cp2', { node: join(mkdtempSync(join(tmpdir(), 'nasc-rooms-empty-')), 'node.exe') });
     await idle(lost);
-    for (const s of [never, other, gone, busy, paused, autopilot, lost]) assert.deepEqual(s.sent, [], s.sessionId);
+    for (const s of [never, other, busy, paused, autopilot, lost]) assert.deepEqual(s.sent, [], s.sessionId);
     assert.equal(stateOf('n5').woken, undefined);
   });
 });

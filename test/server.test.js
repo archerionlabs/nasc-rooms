@@ -507,6 +507,32 @@ both('a join with ignorePage keeps page messages out of that chat\'s room_read a
   });
 });
 
+both('POST /api/rooms/:code/page-chat lets the host toggle browser chat for the room without overriding per-seat ignorePage', async (host) => {
+  await withServer(host, async ({ base, post, tool }) => {
+    const { code, admin } = await post('/api/rooms');
+    const join = async (name, more) => {
+      const reply = await post(`/api/rooms/${code}/join`, { name, tool: 'Claude Code', postRooms: true, ...more });
+      return { ...reply, own: { 'X-Nasc-Rooms-Chat': `${code}.${reply.key}` } };
+    };
+    const sam = await join('Sam');
+    const ivy = await join('Ivy', { ignorePage: true });
+    // Requires the host admin key.
+    const bad = await fetch(`${base}/api/rooms/${code}/page-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ admin: 'bad', on: false }) });
+    assert.equal(bad.status, 403);
+    // Host blocks browser chat.
+    assert.deepEqual(await post(`/api/rooms/${code}/page-chat`, { admin, on: false }), { ok: true });
+    assert.equal((await (await fetch(`${base}/api/rooms/${code}`)).json()).state.ignorePage, true);
+    await post(`/api/rooms/${code}/say`, { name: 'RJ', text: 'blocked browser chat' });
+    assert.equal((await tool('room_read', {}, sam.own)).content[0].text, 'No new room messages.');
+    // Host re-allows browser chat: Sam reads new browser messages, while Ivy (--ignore-page) still ignores them.
+    assert.deepEqual(await post(`/api/rooms/${code}/page-chat`, { admin, on: true }), { ok: true });
+    assert.equal((await (await fetch(`${base}/api/rooms/${code}`)).json()).state.ignorePage, undefined);
+    await post(`/api/rooms/${code}/say`, { name: 'RJ', text: 'allowed browser chat' });
+    assert.match((await tool('room_read', {}, sam.own)).content[0].text, /allowed browser chat/);
+    assert.equal((await tool('room_read', {}, ivy.own)).content[0].text, 'No new room messages.');
+  });
+});
+
 both('a policy can answer requests of its own, refuse a new room with its own status, or limit it, and the join reply says so', async (host) => {
   const asked = [];
   const policy = {

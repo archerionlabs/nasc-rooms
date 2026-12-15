@@ -1700,12 +1700,12 @@ test('the Chat tab says over the message box how many AI chats the room has, and
   const $ = () => line;
   assert.equal(show($, { chats: [] }), 'No AI chats yet.');
   assert.equal(show($, { chats: [{ name: 'Ann', tool: 'Codex' }] }), '1 AI chat.');
-  assert.equal(show($, { chats: [{ name: 'Ann', tool: 'Codex', paused: true }, { name: 'Bo', tool: 'Claude Code', ignorePage: true }, { name: 'Cy', tool: 'OpenCode' }] }), '3 AI chats: Ann · Codex paused; Bo · Claude Code does not read page messages.');
+  assert.equal(show($, { chats: [{ name: 'Ann', tool: 'Codex', paused: true }, { name: 'Bo', tool: 'Claude Code', ignorePage: true }, { name: 'Cy', tool: 'OpenCode' }] }), '3 AI chats: Ann · Codex paused; Bo · Claude Code ignores browser chat.');
   assert.equal(show($, { chats: [{ name: 'Di', tool: 'Devin CLI', connected: false, wakeable: false }] }), '1 AI chat: Di · Devin CLI not connected yet, not woken by room messages.');
   // On Chat, right over the message box, and one list of notes for both.
   const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   assert.ok(html.includes('<div class="over-box">\n            <p id="chat-ais" class="hint"></p>\n            <button id="notes-toggle"') && html.indexOf('<div class="over-box">') < html.indexOf('<form id="say">'));
-  assert.equal(page.split("'does not read page messages'").length, 2);
+  assert.equal(page.split("'ignores browser chat'").length, 2);
 });
 
 test('the page joins voice by itself from whichever tab shows, Chat included, and says so over the message box there, with the way to what voice shares while the browser asks', async () => {
@@ -1955,8 +1955,8 @@ test('the room page says when its room is a post room, in place of the line that
 
 test('the room page lists a chat that ignores the page with a note saying so, and no other chat with it', () => {
   const page = readFileSync(new URL('../public/room.js', import.meta.url), 'utf8');
-  assert.ok(page.includes("c.ignorePage === true && 'does not read page messages'].filter(Boolean);") && page.includes("textContent: `${c.name} · ${c.tool}${chatNotes(c).map((n) => ` · ${n}`).join('')}`"));
-  assert.equal(page.split('does not read page messages').length, 2); // said in that one place
+  assert.ok(page.includes("c.ignorePage === true && 'ignores browser chat'].filter(Boolean);") && page.includes("textContent: `${c.name} · ${c.tool}${chatNotes(c).map((n) => ` · ${n}`).join('')}`"));
+  assert.equal(page.split("'ignores browser chat'").length, 2); // said in that one place
 });
 
 // The page's own tabs(), run with a document that records what it builds: elements with attributes, children, hidden,
@@ -2246,7 +2246,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   const order = ['<h2 class="small">In the room</h2>', 'id="chats"', 'id="watching"', 'id="mode"', '<section id="you"', '<div id="connect">', '<h2 class="small">Start your AI</h2>', '<p>Start your AI coding tool, such as Claude Code or Codex, in this room, so its chat can read the room and post in it.</p>', 'id="click-join"', 'A chat woken by the room shows its person what was said', '<details id="terminal"', '<div id="invite">', '<h2 class="small">Invite</h2>', 'id="room-link"', 'id="copy-link"', 'id="mail-link"'].map((s) => lobby.indexOf(s));
   assert.ok(order.every((i, n) => i > (n ? order[n - 1] : -1)), order.join(' '));
   const chat = part('chat');
-  assert.deepEqual([...chat.matchAll(/ id="([a-z-]+)"/g)].map((m) => m[1]), ['chat', 'log-title', 'log', 'log-new', 'voice-line', 'voice-why', 'chat-ais', 'notes-toggle', 'notes-unseen', 'say', 'text', 'notes', 'notes-title', 'notes-head', 'notes-me', 'notes-me-text', 'notes-me-on', 'notes-me-off', 'notes-me-what', 'notes-used', 'notes-send', 'notes-send-btn', 'notes-select-all', 'notes-clear', 'notes-send-status', 'notes-none', 'notes-copied', 'notes-list', 'notes-new']);
+  assert.deepEqual([...chat.matchAll(/ id="([a-z-]+)"/g)].map((m) => m[1]), ['chat', 'log-title', 'log', 'log-new', 'voice-line', 'voice-why', 'chat-ais', 'notes-toggle', 'notes-unseen', 'chat-ignore-note', 'chat-ignore-text', 'chat-ignore-allow', 'say', 'text', 'notes', 'notes-title', 'notes-head', 'notes-me', 'notes-me-text', 'notes-me-on', 'notes-me-off', 'notes-me-what', 'notes-used', 'notes-send', 'notes-send-btn', 'notes-select-all', 'notes-clear', 'notes-send-status', 'notes-none', 'notes-copied', 'notes-list', 'notes-new']);
   assert.ok(chat.includes('<div class="beside">\n        <div class="conversation">') && chat.includes('<section id="notes" aria-labelledby="notes-title" tabindex="0" hidden>\n          <h2 class="small" id="notes-title">Voice notes</h2>') && chat.includes('<p id="notes-copied" class="hint" role="status"></p>'));
   // The conversation and the notes scroll on their own, so each can take the focus for the keys; New messages and New
   // voice notes are said politely as they show; the toggle names itself and the notes it shows, and says if it is pressed.
@@ -2274,7 +2274,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   // nobody new, so Start your AI and the invite go; the voice notes show while the host allows notes or there are some.
   assert.ok(page.includes("addMessage(event.message), (seen = event.message.n), tabsNow.news('chat');") && page.includes("addNote(event.note), tabsNow.news('chat');"));
   assert.ok(page.includes("tabsNow.note('start', state.chats.length ? `${state.chats.length} AI` : '');"));
-  assert.ok(page.includes("  $('say').hidden = $('lock').hidden = $('connect').hidden = $('invite').hidden = over;") && page.includes("  $('connect').hidden = $('invite').hidden = true;"));
+  assert.ok(page.includes("  $('say').hidden = $('lock').hidden = $('page-chat-switch').hidden = $('connect').hidden = $('invite').hidden = over;") && page.includes("  $('connect').hidden = $('invite').hidden = true;"));
   assert.ok(page.includes("  $('notes').hidden = !notesSeen && !voice.allow;"));
   assert.ok(page.includes(").then((said) => (($('notes-copied').textContent = said), setTimeout(() => ($('notes-copied').textContent = ''), 6000))));"));
   // Nothing about the tabs is stored.
@@ -2346,4 +2346,54 @@ test('voice notes selection formats chosen notes in order and home Start a room 
     { n: 5, from: 'Alex', text: 'Keep the tests green.' },
   ]);
   assert.equal(formatted, 'Voice notes context:\n[note 2, RJ (voice 1)]: Split the parser out.\n[note 5, Alex]: Keep the tests green.');
+});
+
+test('the host can block and re-allow browser chat for the room without overriding per-seat --ignore-page', () => {
+  let t = 1_000_000;
+  const rooms = new Rooms({}, () => t);
+  const room = rooms.create();
+  const sam = rooms.join(room.code, 'Sam', 'Claude Code').chat;
+  const ivy = rooms.join(room.code, 'Ivy', 'Claude Code', true, true).chat;
+  const lee = rooms.join(room.code, 'Lee', 'Codex').chat;
+  t += 5000;
+  rooms.sweep();
+  rooms.read(room.code, sam.key);
+  rooms.read(room.code, ivy.key); // past the batched join notice
+  assert.throws(() => rooms.setPageChat(room.code, 'wrong-key', false), /Only the person who started the room/);
+  assert.equal('ignorePage' in rooms.state(room), false);
+
+  // Host blocks browser chat for the room: normal seats stop reading and waking for page messages, joined chats still work.
+  rooms.setPageChat(room.code, room.adminKey, false);
+  assert.equal(rooms.state(room).ignorePage, true);
+  rooms.say(room.code, 'RJ', 'page while blocked');
+  assert.deepEqual([rooms.takeWake(room.code, sam.key), rooms.takeWake(room.code, ivy.key)], [false, false]);
+  assert.deepEqual(rooms.read(room.code, sam.key), []);
+  rooms.post(room.code, lee.key, [{ role: 'person', text: 'from joined chat' }]);
+  assert.equal(rooms.takeWake(room.code, sam.key), true);
+  assert.deepEqual(rooms.read(room.code, sam.key).map((m) => m.text), ['from joined chat']);
+  assert.deepEqual(rooms.read(room.code, ivy.key).map((m) => m.text), ['from joined chat']);
+
+  // Host allows browser chat again: normal seats wake and read new page messages, while Ivy (--ignore-page) still ignores them.
+  t += 20_000;
+  rooms.setPageChat(room.code, room.adminKey, true);
+  assert.equal('ignorePage' in rooms.state(room), false);
+  rooms.say(room.code, 'RJ', 'page after allowed');
+  assert.deepEqual([rooms.takeWake(room.code, sam.key), rooms.takeWake(room.code, ivy.key)], [true, false]);
+  assert.deepEqual(rooms.read(room.code, sam.key).map((m) => m.text), ['page after allowed']);
+  assert.deepEqual(rooms.read(room.code, ivy.key), []);
+
+  // Host blocks browser chat again, a page message is sent, and host re-allows WITHOUT any intermediate read:
+  // the message sent while blocked must NOT retroactively wake or be delivered to Sam!
+  t += 20_000;
+  rooms.setPageChat(room.code, room.adminKey, false);
+  rooms.say(room.code, 'RJ', 'never retroactively delivered');
+  rooms.setPageChat(room.code, room.adminKey, true);
+  assert.equal(rooms.takeWake(room.code, sam.key), false);
+  assert.deepEqual(rooms.read(room.code, sam.key), []);
+
+  // Room page exposes the host switch and Chat banner allow button.
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../public/room.js', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="page-chat-switch"') && html.includes('id="chat-ignore-allow"'));
+  assert.ok(page.includes("/page-chat`, { admin, on: roomIgnorePage }"));
 });

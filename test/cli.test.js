@@ -2478,3 +2478,61 @@ test('start --voice and --voice-notes turn voice on when creating a room, and jo
     assert.match(badJoinNotes.out, /--voice-notes is for a new room/);
   });
 });
+
+test('a background desktop-app join runs without stdin, cleans up automatically when the room closes or the chat leaves, and open --hidden uses background mode for Claude Desktop', async () => {
+  await withServer(async ({ base, rooms, home, dir, code, chats }) => {
+    // 1. Auto-cleanup when the chat calls room_leave (seat removed while room stays open).
+    const leaveDir = mkdtempSync(join(tmpdir(), 'nasc-rooms-bg-leave-'));
+    const childLeave = spawn(process.execPath, [cli, 'join', code, '--server', base, '--tool', 'claude', '--app', '--name', 'BgLeave'], {
+      cwd: leaveDir,
+      env: { ...process.env, NASC_ROOMS_HOME: home, NASC_ROOMS_TABS: 'off', NASC_ROOMS_BACKGROUND: '1', NASC_ROOMS_TEST_POLL_MS: '100' },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    const leaveEnded = new Promise((done) => childLeave.on('exit', (c) => done(c ?? 1)));
+    await until(() => existsSync(join(leaveDir, '.mcp.json')) && chats().includes('BgLeave'), 15_000);
+    // Stays alive despite ignored stdin while seat is still in the room.
+    await sleep(300);
+    assert.equal(childLeave.exitCode, null);
+    const seat = [...rooms.get(code).chats.values()].find((c) => c.name === 'BgLeave');
+    rooms.leave(code, seat.key);
+    assert.equal(await leaveEnded, 0);
+    assert.equal(existsSync(join(leaveDir, '.mcp.json')), false);
+    assert.equal(existsSync(join(leaveDir, '.claude', 'settings.local.json')), false);
+
+    // 2. Auto-cleanup via open --hidden + claude-app when the room closes.
+    const closeDir = mkdtempSync(join(tmpdir(), 'nasc-rooms-bg-close-'));
+    writeFileSync(join(home, 'recent.json'), JSON.stringify({ folders: [closeDir] }));
+    const pageFile = join(mkdtempSync(join(tmpdir(), 'nasc-rooms-page-')), 'address');
+    const hidden = command(['open', '--hidden', `nasc-rooms://join/${code.toLowerCase()}`], {
+      home,
+      dir,
+      env: { NASC_ROOMS_TEST_OPEN_SERVER: base, NASC_ROOMS_TEST_PAGE: pageFile, NASC_ROOMS_TEST_POLL_MS: '100' },
+    });
+    const page = await pageAt(pageFile);
+    assert.equal((await page.api('/api/go', { name: 'BgClose', tool: 'claude-app', folder: '0' })).status, 200);
+    assert.deepEqual((await page.api('/api/room')).body, { background: true, app: 'claude-app', roomUrl: `${base}/r/${code}` });
+    await until(() => existsSync(join(closeDir, '.mcp.json')) && chats().includes('BgClose'), 15_000);
+    rooms.close(code, rooms.get(code).adminKey);
+    const done = await hidden.ended;
+    assert.equal(done.status, 0, done.out);
+    assert.equal(existsSync(join(closeDir, '.mcp.json')), false);
+    assert.equal(existsSync(join(closeDir, '.claude', 'settings.local.json')), false);
+
+    // 3. First-time Codex desktop-app folder (not yet trusted in CODEX_HOME/config.toml) must open a visible terminal window, not background mode.
+    const codexRoom = rooms.create('127.0.0.1');
+    const codexDir = mkdtempSync(join(tmpdir(), 'nasc-rooms-codex-new-'));
+    const codexHome = mkdtempSync(join(tmpdir(), 'nasc-rooms-codex-home-'));
+    writeFileSync(join(home, 'recent.json'), JSON.stringify({ folders: [codexDir] }));
+    const codexPageFile = join(mkdtempSync(join(tmpdir(), 'nasc-rooms-page-')), 'address');
+    const codexHidden = command(['open', '--hidden', `nasc-rooms://join/${codexRoom.code.toLowerCase()}`], {
+      home,
+      dir,
+      env: { CODEX_HOME: codexHome, NASC_ROOMS_TEST_OPEN_SERVER: base, NASC_ROOMS_TEST_PAGE: codexPageFile, NASC_ROOMS_TEST_POLL_MS: '100' },
+    });
+    const codexPage = await pageAt(codexPageFile);
+    assert.equal((await codexPage.api('/api/go', { name: 'CodexNew', tool: 'codex-app', folder: '0' })).status, 200);
+    assert.deepEqual((await codexPage.api('/api/room')).body, { window: true, roomUrl: `${base}/r/${codexRoom.code}` });
+    rooms.close(codexRoom.code, codexRoom.adminKey);
+    await codexHidden.ended;
+  });
+});

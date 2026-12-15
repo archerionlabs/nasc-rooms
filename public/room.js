@@ -343,10 +343,14 @@ function addMessage(m) {
 let locked = false;
 let over = false;
 let wakeMode = 'everyone';
+let roomIgnorePage = false;
+let allIgnorePage = false;
 function showState(state) {
   locked = state.locked;
+  roomIgnorePage = state.ignorePage === true;
   wakeMode = state.wake;
   $('lock').textContent = locked ? 'Unlock' : 'Lock';
+  $('page-chat-switch').textContent = roomIgnorePage ? 'Allow browser chat' : 'Block browser chat';
   share = state.share === 'post' ? 'post' : 'auto';
   $('mode').textContent = (share === 'post' && state.wake !== 'quiet' ? `Wake mode: ${state.wake}. ${POST_WAKE}` : (MODES[state.wake] ?? '')) + (state.wake === 'everyone' ? JOIN_WAKE : '');
   $('shared').textContent = share === 'post' ? POST_SHARED : AUTO_SHARED;
@@ -363,7 +367,7 @@ function showState(state) {
   if (over) $('ended').textContent = `This room has ended. ${limit.ended ?? ''}`.trim();
   // A room that has ended takes nobody new and no posts; its host can still close it.
   if (over) stopLaunch?.();
-  $('say').hidden = $('lock').hidden = $('connect').hidden = $('invite').hidden = over;
+  $('say').hidden = $('lock').hidden = $('page-chat-switch').hidden = $('connect').hidden = $('invite').hidden = over;
   // For a page built on this one, such as a hosted service's.
   document.dispatchEvent(new CustomEvent('nasc-rooms-state', { detail: state }));
   const list = $('chats');
@@ -372,6 +376,15 @@ function showState(state) {
   // The same, short, over the message box on Chat, so a person typing there sees why an AI may not answer.
   const noted = state.chats.filter((c) => chatNotes(c).length);
   $('chat-ais').textContent = state.chats.length ? `${state.chats.length} AI ${state.chats.length === 1 ? 'chat' : 'chats'}${noted.map((c, i) => `${i ? ';' : ':'} ${c.name} · ${c.tool} ${chatNotes(c).join(', ')}`).join('')}.` : 'No AI chats yet.';
+  allIgnorePage = state.chats.length > 0 && state.chats.every((c) => c.ignorePage === true);
+  $('chat-ignore-note').hidden = over || (!roomIgnorePage && !allIgnorePage);
+  if (roomIgnorePage) {
+    $('chat-ignore-text').textContent = 'Browser chat is blocked for AIs in this room. Messages typed here appear in the log but will not reach or wake AIs.';
+    $('chat-ignore-allow').hidden = !admin;
+  } else if (allIgnorePage) {
+    $('chat-ignore-text').textContent = 'Every AI in this room joined with Ignore browser chat on. Messages typed here appear in the log but will not reach or wake those AIs. Rejoin with "Ignore browser chat" unchecked so they can read this tab.';
+    $('chat-ignore-allow').hidden = true;
+  }
   if (state.chats.length === 0) {
     const li = document.createElement('li');
     li.className = 'none';
@@ -390,7 +403,7 @@ function showState(state) {
 // What a chat's line in the room says about it. A chat is connected once its hook has posted, at the end of its first turn;
 // one that never is shares nothing. One whose join chose so never reads what is typed here, so a person typing here
 // knows why its AI does not answer.
-const chatNotes = (c) => [c.connected === false && 'not connected yet', c.paused && 'paused', c.wakeable === false && 'not woken by room messages', c.ignorePage === true && 'does not read page messages'].filter(Boolean);
+const chatNotes = (c) => [c.connected === false && 'not connected yet', c.paused && 'paused', c.wakeable === false && 'not woken by room messages', c.ignorePage === true && 'ignores browser chat'].filter(Boolean);
 // How much of the room's voice notes time is used, in minutes to one decimal place.
 const notesUsed = ({ used, max }) => `${+(used / 60).toFixed(1)} of ${max / 60} minutes of voice notes used.${used >= max ? ' This room has none left.' : ''}`;
 
@@ -402,6 +415,7 @@ function ended() {
   $('nasc-ended').hidden = !HOSTED;
   $('ending').hidden = true;
   $('say').hidden = true;
+  $('chat-ignore-note').hidden = true;
   $('admin').hidden = true;
   $('connect').hidden = $('invite').hidden = true;
   $('watching').textContent = '';
@@ -465,7 +479,10 @@ async function room() {
     // A key that came with the link is kept only if the server accepts it, so a link carrying a
     // made-up key cannot push out the real one. A lock call without `on` checks the key and changes nothing.
     if (offered && offered !== admin) {
-      await call(`/${code}/lock`, { admin: offered }).then(() => (admin = keep(adminSlot, offered)), () => {});
+      await call(`/${code}/lock`, { admin: offered }).then(() => {
+        admin = keep(adminSlot, offered);
+        showState(first.state);
+      }, () => {});
     }
   } catch (e) {
     fail(e);
@@ -596,6 +613,8 @@ async function room() {
   if (admin) {
     $('admin').hidden = false;
     $('lock').addEventListener('click', () => call(`/${code}/lock`, { admin, on: !locked }).catch(fail));
+    $('page-chat-switch').addEventListener('click', () => call(`/${code}/page-chat`, { admin, on: roomIgnorePage }).catch(fail));
+    $('chat-ignore-allow').addEventListener('click', () => call(`/${code}/page-chat`, { admin, on: true }).catch(fail));
     $('voice-switch').addEventListener('click', () => call(`/${code}/voice`, { admin, on: !voice.on }).catch(fail));
     $('notes-switch').addEventListener('click', () => call(`/${code}/voice`, { admin, on: true, transcribe: !voice.allow }).catch(fail));
     $('close').addEventListener('click', () => call(`/${code}/close`, { admin }).catch(fail));
@@ -1152,7 +1171,14 @@ $('notes-send-btn').addEventListener('click', async () => {
     if (res.kept) {
       for (const n of picked) noteItems.get(n.n).box.checked = false;
       const count = `${picked.length} voice ${picked.length === 1 ? 'note' : 'notes'}`;
-      setNotesStatus(`Sent ${count} to the room${wakeMode === 'quiet' ? '. In quiet mode, ask your AI to read the room.' : ' for the AIs.'}`, 6000);
+      const tail = roomIgnorePage
+        ? ' log, but browser chat is blocked for AIs in this room (press Allow browser chat to turn it back on, or ask your AI to read voice notes directly).'
+        : allIgnorePage
+          ? ' log, but every AI here ignores browser chat (rejoin with "Ignore browser chat" unchecked, or ask your AI to read voice notes directly).'
+          : wakeMode === 'quiet'
+            ? '. In quiet mode, ask your AI to read the room.'
+            : ' for the AIs.';
+      setNotesStatus(`Sent ${count} to the room${tail}`, 6000);
     } else {
       setNotesStatus('Could not send: this room has reached its message limit.');
     }

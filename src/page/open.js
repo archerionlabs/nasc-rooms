@@ -223,7 +223,7 @@ function update() {
   const where = a.may === 'guest' ? 'joins with room only, in a new empty folder' : path ? `works in ${path}` : '';
   const shared = a.shares === 'post' ? 'only what you ask your AI to post goes to the room' : 'what you type in that chat and each final answer of its AI go to everyone in the room';
   const voiceNote = a.voiceNotes ? ' Voice and voice notes start on.' : a.voice ? ' Voice starts on.' : '';
-  $('summary').textContent = t && where ? `${t.label.replace(/:.*/, '')} ${where}, and ${shared}.${voiceNote}${a.ignorePage ? ' Your AI ignores messages typed on the room page.' : ''}` : '';
+  $('summary').textContent = t && where ? `${t.label.replace(/:.*/, '')} ${where}, and ${shared}.${voiceNote}${a.ignorePage ? ' Your AI ignores browser Chat messages and sent voice notes.' : ''}` : '';
 }
 
 async function main() {
@@ -331,11 +331,19 @@ $('go').addEventListener('click', async () => {
   }
   finish();
   hideSteps();
-  say('Switch to the NASC Rooms window on your taskbar. It may ask you something there.');
+  say(choices.hidden ? 'Starting the join...' : 'Switch to the NASC Rooms window on your taskbar. It may ask you something there.');
   // A browser can give up on a long wait, as while the window asks something: then the join may still be going on there.
   const room = await call('room').catch(() => ({ lost: true }));
   if (room.room) location.replace(room.room);
-  else if (room.window && room.roomUrl) {
+  else if (room.background) {
+    const appName = room.app === 'codex-app' ? 'the Codex desktop app' : 'the Claude Code desktop app';
+    if (room.roomUrl) {
+      const link = Object.assign(document.createElement('a'), { href: room.roomUrl, textContent: `Open room ${spaced(choices.link.code)}` });
+      $('note').replaceChildren(`Opening ${appName} in the background. Press Enter there to send the first message. When the room ends or your chat leaves, NASC Rooms cleans up automatically. You can close this tab or `, link, '.');
+    } else {
+      say(`Opening ${appName} in the background. Press Enter there to send the first message. Your room page will open in this browser once you are in, and NASC Rooms cleans up automatically when the room ends.`);
+    }
+  } else if (room.window && room.roomUrl) {
     const link = Object.assign(document.createElement('a'), { href: room.roomUrl, textContent: `Open room ${spaced(choices.link.code)}` });
     $('note').replaceChildren('The join goes on in a new NASC Rooms window: look for it on your taskbar. It may ask you something there. This page is done, and you can close it and return to your room tab, or ', link, '.');
   } else if (room.window) say('The join goes on in a new NASC Rooms window: look for it on your taskbar. It may ask you something there. Your room\'s page opens in this browser once you are in. This page is done, and you can close it.');

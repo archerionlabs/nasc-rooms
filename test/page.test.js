@@ -242,13 +242,13 @@ test('the last step has one box, unticked from a link or not, that keeps page me
   const html = readFileSync(new URL('../src/page/open.html', import.meta.url), 'utf8');
   const script = readFileSync(new URL('../src/page/open.js', import.meta.url), 'utf8');
   const last = html.slice(html.indexOf('<section id="step-may"'), html.indexOf('</section>', html.indexOf('<section id="step-may"')));
-  assert.ok(last.includes('<label><input type="checkbox" id="ignore-page"><span>My AI ignores messages typed on the room page, where anyone with the room code can type any name</span></label>'), last);
-  assert.deepEqual([html.match(/type="checkbox"/g).length, last.match(/type="checkbox"/g).length, /checked/.test(last)], [3, 1, false]);
+  assert.ok(last.includes('<label><input type="checkbox" id="ignore-page"><span><b>Ignore browser chat (for this join only):</b> your AI will not see or wake for messages typed in the browser Chat tab or voice notes sent with Send to AIs. Leave unchecked if you want to toggle browser chat from the room page instead.</span></label>'), last);
+  assert.deepEqual([html.match(/type="checkbox"/g).length, last.match(/type="checkbox"/g).length, /\bchecked\b/.test(last)], [3, 1, false]);
   // Nothing on the page ticks ignore-page or any box to true: only the person's own click sends yes.
   assert.doesNotMatch(script, /\.checked\s*=(?!=)\s*(?!false\b)\S/);
   assert.doesNotMatch(script, /ignore-page['"]\)\.checked\s*=/);
   assert.ok(script.includes("ignorePage: $('ignore-page').checked ? 'yes' : undefined"));
-  assert.ok(script.includes("${a.ignorePage ? ' Your AI ignores messages typed on the room page.' : ''}"));
+  assert.ok(script.includes("${a.ignorePage ? ' Your AI ignores browser Chat messages and sent voice notes.' : ''}"));
 });
 
 test('each AI tool on this computer is one button: pressing it picks that tool and goes on once a name is typed, and the second step has no Next', () => {
@@ -439,6 +439,8 @@ test('on Linux, started with no terminal, a refusal is a desktop notification, a
     const { status, out } = await open(undefined, { ...env, ...more }, { words, noTerminal: true, home: spare }).ended;
     assert.deepEqual([status, out.includes(line), readFileSync(notes, 'utf8').endsWith(`NASC Rooms\n${line}\n`)], [line.includes('no browser') ? 0 : 1, true, true], out);
   }
+  // A stub claude binary so a CLI tool join tests x-terminal-emulator, while claude-app runs in the background without one.
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho "2.1.335 (Claude Code)"\n', { mode: 0o755 });
   const folder = mkdtempSync(join(tmpdir(), 'nasc-rooms-dir-'));
   const home = mkdtempSync(join(tmpdir(), 'nasc-rooms-home-'));
   writeFileSync(join(home, 'recent.json'), JSON.stringify({ folders: [folder] }));
@@ -446,7 +448,7 @@ test('on Linux, started with no terminal, a refusal is a desktop notification, a
   // the window does not get it.
   const run = open(undefined, { ...env, CODEX_THREAD_ID: 't1' }, { words: ['--hidden', 'nasc-rooms://join/abcd2345efgh'], noTerminal: true, home });
   const { api } = await run.page();
-  assert.equal((await api('/api/go', { name: 'Kim', tool: 'claude-app', folder: '0' })).status, 200);
+  assert.equal((await api('/api/go', { name: 'Kim', tool: 'claude', may: 'usual', folder: '0' })).status, 200);
   assert.deepEqual((await api('/api/room')).body, { window: true, roomUrl: 'http://127.0.0.1:9/r/ABCD2345EFGH' });
   assert.equal((await run.ended).status, 0);
   assert.equal(readFileSync(`${term}.mark`, 'utf8'), 'none');
@@ -486,14 +488,16 @@ test('on macOS and Linux the browser is sent a file only this account can read, 
   assert.equal((await run.ended).status, 0);
 });
 
-test('a hidden join from a room link marks fromLink and does not reopen a duplicate room tab over the terminal window, while open.js offers a room link on the finished page', () => {
+test('a hidden join from a room link marks fromLink and does not reopen a duplicate room tab, desktop-app joins run in the background without a console window, and open.js shows the right finish copy', () => {
   const link = readFileSync(new URL('../src/link.js', import.meta.url), 'utf8');
   const page = readFileSync(new URL('../src/page.js', import.meta.url), 'utf8');
   const openJs = readFileSync(new URL('../src/page/open.js', import.meta.url), 'utf8');
   assert.ok(page.includes('...(link && { fromLink: true })'));
-  assert.ok(page.includes('tell(p.fromLink ? { window: true, roomUrl: `${p.server}/r/${p.code}` } : { window: true });'));
-  assert.ok(link.includes("runPlan(plan, (room) => !plan.fromLink && process.env.NASC_ROOMS_TABS !== 'off' && (process.platform === 'win32' || !room.includes('#')) && openUrl(room))"));
-  assert.ok(openJs.includes('else if (room.window && room.roomUrl) {') && openJs.includes('Open room ${spaced(choices.link.code)}'));
+  assert.ok(page.includes('...(background && { background: true, app: tool.key })'));
+  assert.ok(page.includes("{ background: true, app: p.app, ...(p.fromLink && { roomUrl: `${p.server}/r/${p.code}` }) }"));
+  assert.ok(page.includes(": p.fromLink ? { window: true, roomUrl: `${p.server}/r/${p.code}` } : { window: true },"));
+  assert.ok(link.includes("(room) => !plan.fromLink && process.env.NASC_ROOMS_TABS !== 'off' && (process.platform === 'win32' || !room.includes('#')) && openUrl(room)"));
+  assert.ok(openJs.includes('else if (room.background) {') && openJs.includes('else if (room.window && room.roomUrl) {') && openJs.includes('Open room ${spaced(choices.link.code)}'));
 });
 
 test('the local start page accepts voice and voiceNotes for new rooms only, and rejects invalid combinations', async () => {

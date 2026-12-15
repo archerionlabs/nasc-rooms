@@ -423,15 +423,20 @@ test('a Devin turn end that waits gives way the moment its own person sends a me
     } finally {
       ready.close();
     }
-    // A room that closes, or whose time limit takes the chat out, ends the wait as it ends every listener's: the turn
-    // ends with no answer, and the chat lets the room go.
+    // A room that closes, or whose time limit takes the chat out, wakes Devin once to tell its person and drops the room;
+    // the woken turn stays guarded until it ends, and the next turn end exits quietly with no room left.
     const closed = await devinRoom(async () => [404, { error: 'gone' }]);
     try {
       devinChat('dg4', closed.base);
       db.typed('dg4', 'hello');
       db.saved('dg4', 'hello');
       const gone = await devinStop({ session_id: 'dg4', last_assistant_message: 'Hi.', stop_hook_active: false }, { db: db.file }).ended;
-      assert.deepEqual([gone.status, gone.out, closed.waits, stateOf('dg4').room, stateOf('dg4').woken], [0, '', 1, undefined, undefined]);
+      assert.deepEqual(
+        [gone.status, JSON.parse(gone.out), closed.waits, stateOf('dg4').room, stateOf('dg4').woken],
+        [0, { decision: 'block', reason: 'NASC Rooms: room ABCD2345EFGH has ended, so this chat left it and is no longer sharing. Tell your person in one line that the room ended.' }, 1, undefined, true],
+      );
+      const after = await devinStop({ session_id: 'dg4', last_assistant_message: 'The room ended.', stop_hook_active: true }, { db: db.file }).ended;
+      assert.deepEqual([after.status, after.out, stateOf('dg4').woken], [0, '', undefined]);
     } finally {
       closed.close();
     }
@@ -947,9 +952,11 @@ test('only what came through the prompt hook and the final answer leave the mach
   const hook = (args, input) =>
     new Promise((done) => {
       const child = spawn(process.execPath, [HOOK, ...args], { env: { ...process.env, NASC_ROOMS_HOME: home } });
+      let out = '';
       let err = '';
+      child.stdout.on('data', (d) => (out += d));
       child.stderr.on('data', (d) => (err += d));
-      child.on('close', (status) => done({ status, err }));
+      child.on('close', (status) => done({ status, out, err }));
       child.stdin.end(JSON.stringify(input));
     });
   const turn = (answer) => hook(['claude', 'L6'], { session_id: 's1', last_assistant_message: answer });
@@ -988,9 +995,17 @@ test('only what came through the prompt hook and the final answer leave the mach
     assert.equal((await second).status, 0); // the older listener stood down
     assert.equal(state().typed, undefined); // nothing is held back, so the chat can be woken again
 
-    ended = true; // the room ends: the listener leaves it and the hook finishes
-    assert.equal((await third).status, 0);
-    assert.equal(state().room, undefined);
+    ended = true; // the room ends: the listener leaves it, wakes once to tell the person, guards that turn, and stops cleanly after
+    const endedTurn = await third;
+    assert.equal(endedTurn.status, 2);
+    assert.equal(endedTurn.err, 'NASC Rooms: room ABCD2345EFGH has ended, so this chat left it and is no longer sharing. Tell your person in one line that the room ended.');
+    assert.deepEqual([state().room, state().woken], [undefined, true]);
+    const guardDuringEnd = await hook(['guard', 'L6'], { session_id: 's1', tool_name: 'Bash', tool_input: { command: 'echo hi' } });
+    assert.match(guardDuringEnd.out, /nobody is at the keyboard/);
+    const afterEnd = await turn('Room ABCD2345EFGH has ended.');
+    assert.equal(afterEnd.status, 0);
+    assert.equal(afterEnd.err, '');
+    assert.equal(state().woken, undefined);
   } finally {
     ended = true;
     server.close();
@@ -1102,9 +1117,11 @@ test('a chat in a post room shares nothing by itself, posts with room_say, is no
   const hook = (args, input) =>
     new Promise((done) => {
       const child = spawn(process.execPath, [HOOK, ...args], { env: { ...process.env, NASC_ROOMS_HOME: home } });
+      let out = '';
       let err = '';
+      child.stdout.on('data', (d) => (out += d));
       child.stderr.on('data', (d) => (err += d));
-      child.on('close', (status) => done({ status, err }));
+      child.on('close', (status) => done({ status, out, err }));
       child.stdin.end(JSON.stringify(input));
     });
   const state = () => stateOf('p1', home);
@@ -1662,4 +1679,79 @@ test('a Claude Desktop first prompt wrapped in pasted_content tags takes its joi
   run(['typed', launch], { session_id: 'cd1', prompt: '<pasted_content id="56ef">\naside: private thought\n</pasted_content id="56ef">' });
   assert.equal(stateOf('cd1').aside, true);
   assert.equal(stateOf('cd1').typed.length, 3);
+});
+
+test('room end wakes an idle chat once with guard active, and never wakes after intentional room_leave or while the person is mid-turn', async () => {
+  const asyncHook = (args, input) =>
+    new Promise((done) => {
+      const child = spawn(process.execPath, [HOOK, ...args], { env: { ...process.env, NASC_ROOMS_HOME: HOME } });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (d) => (out += d));
+      child.stderr.on('data', (d) => (err += d));
+      child.on('close', (status) => done({ status, out, err }));
+      child.stdin.end(JSON.stringify(input));
+    });
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on('end', () => res.writeHead(req.url.endsWith('/wait') ? 404 : 200, { 'Content-Type': 'application/json' }).end(JSON.stringify(req.url.endsWith('/wait') ? { error: 'no_room' } : { kept: 1 })));
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    // 1. Intentional room_leave clears room in guard before stop: stop exits 0 silently without waking.
+    mkdirSync(join(HOME, 'chats'), { recursive: true });
+    writeFileSync(join(HOME, 'chats', 're-leave.json'), JSON.stringify({ server: base, room: 'ABCD2345EFGH', key: KEY, launch: 'L-re' }));
+    run(['guard', 'L-re'], { session_id: 're-leave', tool_name: 'mcp__nascrooms__room_leave', tool_input: {} });
+    assert.equal(stateOf('re-leave').room, undefined);
+    const leftStop = await asyncHook(['claude', 'L-re'], { session_id: 're-leave', last_assistant_message: 'Left the room.' });
+    assert.deepEqual([leftStop.status, leftStop.err, stateOf('re-leave').woken], [0, '', undefined]);
+
+    // 2. Person typed a new prompt before 404 arrives: room is cleared without waking.
+    let holdWait;
+    const heldServer = createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        if (!req.url.endsWith('/wait')) return res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"kept":1}');
+        holdWait = () => res.writeHead(404, { 'Content-Type': 'application/json' }).end('{"error":"no_room"}');
+      });
+    });
+    await new Promise((done) => heldServer.listen(0, '127.0.0.1', done));
+    try {
+      const heldBase = `http://127.0.0.1:${heldServer.address().port}`;
+      writeFileSync(join(HOME, 'chats', 're-busy.json'), JSON.stringify({ server: heldBase, room: 'ABCD2345EFGH', key: KEY, launch: 'L-re2' }));
+      const pending = asyncHook(['claude', 'L-re2'], { session_id: 're-busy', last_assistant_message: 'Done.' });
+      await until(() => Boolean(holdWait));
+      run(['typed', 'L-re2'], { session_id: 're-busy', prompt: 'working on the next thing' });
+      holdWait();
+      const busyRes = await pending;
+      assert.deepEqual([busyRes.status, busyRes.err, stateOf('re-busy').room, stateOf('re-busy').woken], [0, '', undefined, undefined]);
+    } finally {
+      heldServer.close();
+      heldServer.closeAllConnections();
+    }
+
+    // 3. Queued room-end wake race: person types before endLine arrives -> stop() keeps endedRoom & woken -> endLine stays guarded -> next stop() clears all three, even if !live(state).
+    mkdirSync(join(HOME, 'launch'), { recursive: true });
+    writeFileSync(join(HOME, 'launch', 'claude-re3.json'), JSON.stringify({ seat3: Date.now() }));
+    const endPrompt = 'NASC Rooms: room ABCD2345EFGH has ended, so this chat left it and is no longer sharing. Tell your person in one line that the room ended.';
+    writeFileSync(join(HOME, 'chats', 're-race.json'), JSON.stringify({
+      server: base, key: KEY, launch: 'claude-re3', seat: 'seat3',
+      woken: true, ringing: true, rung: Date.now(), endedRoom: 'ABCD2345EFGH',
+    }));
+    run(['typed', 'claude-re3'], { session_id: 're-race', prompt: 'my own prompt while endLine queued' });
+    assert.deepEqual([stateOf('re-race').ringing, stateOf('re-race').woken, stateOf('re-race').endedRoom], ['typed', true, 'ABCD2345EFGH']);
+    await asyncHook(['claude', 'claude-re3'], { session_id: 're-race', last_assistant_message: 'Answered user.' });
+    assert.deepEqual([stateOf('re-race').woken, stateOf('re-race').endedRoom], [true, 'ABCD2345EFGH']);
+    // Desktop helper removes heartbeat right before endLine arrives: prompted still records rang and keeps woken, stop still clears all three!
+    rmSync(join(HOME, 'launch', 'claude-re3.json'), { force: true });
+    run(['typed', 'claude-re3'], { session_id: 're-race', prompt: endPrompt });
+    assert.equal(stateOf('re-race').woken, true);
+    assert.ok(stateOf('re-race').rang >= stateOf('re-race').rung);
+    await asyncHook(['claude', 'claude-re3'], { session_id: 're-race', last_assistant_message: 'Room ABCD2345EFGH ended.' });
+    assert.deepEqual([stateOf('re-race').woken, stateOf('re-race').ringing, stateOf('re-race').endedRoom], [undefined, undefined, undefined]);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
 });

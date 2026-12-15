@@ -12,6 +12,7 @@ import { COMMAND, cliArgs, HOME, onPath, has, serverOf, TOOLS, TYPED_CODE } from
 import { WINDOWS_FOLDER_WINDOW } from './windows-folder.js';
 import { post, readRecent, savedRoom, WAKES } from './room-client.js';
 import { cleanups, putAllBack, codexTrusts } from './folder.js';
+import { singleProgram } from './runtime.js';
 
 // One line typed by a person at a terminal. Ctrl+C there stops the command, and what was written is put back.
 export const askLine = async (question) => {
@@ -61,14 +62,21 @@ export const joinArgs = ({ act, room, tool, name, may, ignorePage }) =>
 // frozen. Ctrl+C belongs to the join and its tool from here on. `ipc`: a channel the join reports its room on.
 // The words as a person types them: a name with a space in it stays one word.
 export const typed = (args) => args.map((a) => (/^[\w./:=@-]+$/.test(a) ? a : `"${a}"`)).join(' ');
-export function launch(args, folder, ipc = false) {
+export function launch(args, folder, ipc = false, { background = false } = {}) {
   process.stdin.destroy();
   process.on('SIGINT', () => {});
-  const here = folder === process.cwd();
-  console.log(`\nRunning${here ? '' : ` in ${folder}`}: ${COMMAND} ${typed(args)}\nNext time you can type that yourself${here ? '' : ', from that folder'}.`);
-  if (args[0] === 'start') console.log(`To bring a second AI tool into this room, open another terminal window and type ${COMMAND} again.`);
-  console.log('');
-  return spawn(process.execPath, [...cliArgs, ...args], { cwd: folder, stdio: ['inherit', 'inherit', 'inherit', ...(ipc ? ['ipc'] : [])] });
+  if (!background) {
+    const here = folder === process.cwd();
+    console.log(`\nRunning${here ? '' : ` in ${folder}`}: ${COMMAND} ${typed(args)}\nNext time you can type that yourself${here ? '' : ', from that folder'}.`);
+    if (args[0] === 'start') console.log(`To bring a second AI tool into this room, open another terminal window and type ${COMMAND} again.`);
+    console.log('');
+  }
+  const env = background ? { ...process.env, NASC_ROOMS_BACKGROUND: '1' } : process.env;
+  return spawn(process.execPath, [...cliArgs, ...args], {
+    cwd: folder,
+    env,
+    stdio: [background ? 'ignore' : 'inherit', background ? 'ignore' : 'inherit', background ? 'pipe' : 'inherit', ...(ipc ? ['ipc'] : [])],
+  });
 }
 // A child's exit code, and 1 when it could not start. 'exit', not 'close', which waits for the page's channel too.
 export const ended = (child) => new Promise((done) => child.on('exit', (c) => done(c ?? 1)).on('error', () => done(1)));
@@ -229,12 +237,16 @@ export function openTerminal(args, cwd) {
   child.on('error', () => {});
   return child;
 }
-// A Windows program with no console window at all: conhost.exe, Windows' console host, in its headless mode, which is how
-// a nasc-rooms:// link and the Start Menu entry start this one. The suite runs the program itself in its place.
+// A program with no console window at all: on Windows conhost.exe in its headless mode, elsewhere detached with stdio
+// ignored. The suite runs the program itself in its place.
 export function startHidden(exe, args, cwd, env) {
   // This program ends before it: a child not detached would end with it on Windows. Through the shell it is not this
   // program's child at all.
-  const child = process.env.NASC_ROOMS_TABS === 'off' ? spawn(exe, args, { cwd, env, stdio: 'inherit', detached: true }) : shellStart(system32('conhost.exe'), ['--headless', exe, ...args], cwd, env, true);
+  const child = process.env.NASC_ROOMS_TABS === 'off'
+    ? spawn(exe, args, { cwd, env, stdio: 'inherit', detached: true })
+    : process.platform === 'win32'
+      ? shellStart(system32('conhost.exe'), ['--headless', exe, ...args], cwd, env, true)
+      : spawn(exe, args, { cwd, env, stdio: 'ignore', detached: true });
   child.on('error', () => {});
   child.unref();
   return child;
@@ -407,25 +419,25 @@ function liveView({ room, key: seatKey, server, dir, prompt, record, opened, tru
 
 // For a chat the person opens in a desktop app: no tool to start here. Holds the chat's seat, with the
 // folder set up, until the person presses Ctrl+C, closes this window or ends its input, or until the
-// room is gone. Then the same closing steps run as for a tool that was closed.
-function hold(closing, roomGone, before) {
+// room is gone or this chat leaves it. Then the same closing steps run as for a tool that was closed.
+function hold(closing, roomGone, before, { background = false, pollMs = 15_000 } = {}) {
   return new Promise((done) => {
     let ended = false;
     const end = (why) => {
       if (ended) return;
       ended = true;
       clearInterval(watch);
-      process.stdin.pause(); // or the keyboard would hold this command open
+      if (!background) process.stdin.pause(); // or the keyboard would hold this command open
       if (typeof why === 'string') console.log(why);
       before();
       putAllBack(); // the files first, since Windows ends the process about ten seconds after its window closes
       Promise.resolve().then(closing).catch(() => {}).finally(done);
     };
-    const watch = setInterval(async () => (await roomGone()) && end('NASC Rooms: the room has ended.'), 60_000);
+    const watch = setInterval(async () => (await roomGone()) && end('NASC Rooms: the room has ended.'), pollMs);
     stopTool = end;
     process.removeAllListeners('SIGINT');
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, end);
-    process.stdin.on('end', end).on('error', end).resume();
+    if (!background) process.stdin.on('end', end).on('error', end).resume();
   });
 }
 
@@ -692,22 +704,30 @@ export function showJoin({ app, tool, guest, server, posting, local, whose, more
 
 export async function desktopSession({ tool, dir, posting, server, ignorePage }, { room, key, news }, { prompt, record, page, closing }) {
   // Each app takes a link that opens a new chat in a folder with its first message typed in, not sent: the
-  // Claude app's opens a new session in its Code tab. Only for a person at a terminal: a script or a test
-  // must not open windows. The link holds the folder and the first prompt, which holds no key, and goes to
-  // this computer's own handler.
+  // Claude app's opens a new session in its Code tab. Only for a person at a terminal or a background desktop
+  // join from nasc-rooms open: a script or a test must not open windows. The link holds the folder and the first
+  // prompt, which holds no key, and goes to this computer's own handler.
+  const background = process.env.NASC_ROOMS_BACKGROUND === '1';
+  delete process.env.NASC_ROOMS_BACKGROUND;
   const claude = tool === 'claude';
   const link = claude ? `claude://code/new?folder=${encodeURIComponent(dir)}&q=${encodeURIComponent(prompt)}` : `codex://threads/new?path=${encodeURIComponent(dir)}&prompt=${encodeURIComponent(prompt)}`;
-  const open = () => process.stdout.isTTY && process.env.NASC_ROOMS_TABS !== 'off' && link.length < LINK_MAX && openUrl(link);
+  const open = () => (process.stdout.isTTY || background) && process.env.NASC_ROOMS_TABS !== 'off' && link.length < LINK_MAX && openUrl(link);
   // A Codex chat started before the app trusts the hooks answers but shares nothing, and the app reads hooks only
   // as a chat starts. So for a person the chat opens once Codex's settings show them trusted. Unknown: at once.
   // The Claude app has no review of hooks: it asks to trust the workspace as the first message is sent.
-  const person = process.stdin.isTTY && process.stdout.isTTY;
+  const person = !background && process.stdin.isTTY && process.stdout.isTTY;
   const trust = person && !claude ? codexTrusts(dir) : undefined;
   const opened = trust !== false && open();
   const appName = claude ? 'the Claude app' : 'the Codex app';
   const session = claude ? 'session in the Code tab of the Claude app' : 'chat in the Codex app';
   const byHand = `open a NEW ${session}${opened ? ' yourself' : ''}, in this folder:\n  ${dir}\n` +
     `and paste this as its first message, all of it:\n\n${prompt}\n${claude ? 'Choose Trust workspace if the app asks.\n' : ''}`;
+  if (background && !opened && process.env.NASC_ROOMS_TABS !== 'off') {
+    putAllBack();
+    await Promise.resolve().then(closing).catch(() => {});
+    await alertPerson(`NASC Rooms could not open ${appName} automatically, so nothing was joined. Join from a terminal instead, in ${dir}.`);
+    return;
+  }
   console.log(
     trust === false
       ? 'NASC Rooms: first trust its 4 hooks in the Codex app: Settings, then Hooks, From Projects, this folder. Then this window opens the chat, or shows the first message to send.\n'
@@ -720,13 +740,22 @@ export async function desktopSession({ tool, dir, posting, server, ignorePage },
   // Looked at before the files go: a record still there means no chat in the app ever took it.
   let never = false;
   const view = person ? liveView({ room, key, server, dir, prompt, record, opened, trust, open, page, claude, posting, news, ignorePage }) : undefined;
+  const testPoll = !singleProgram && Number(process.env.NASC_ROOMS_TEST_POLL_MS);
+  const pollMs = testPoll > 0 ? testPoll : 15_000;
   await hold(
     closing,
-    () => fetch(`${server}/api/rooms/${room}`, { signal: AbortSignal.timeout(5000) }).then((r) => r.status === 404, () => false),
+    () =>
+      post(`${server}/api/rooms/${room}/look`, { key }, 5000).then(async (r) => {
+        if (r.status === 404) return true; // room ended or this chat left via room_leave
+        if (!r.ok) return false;
+        const body = await r.json().catch(() => null);
+        return Boolean(body?.state?.limit?.over);
+      }, () => false),
     () => {
       view?.();
       never = existsSync(record);
     },
+    { background, pollMs },
   );
   if (never) console.log(`NASC Rooms: no chat in ${appName} took that first message${posting ? ` for room ${room}` : `, so nothing was shared with room ${room}`}.`);
 }

@@ -396,6 +396,7 @@ export function createHandler(env, policy, rooms, asset) {
       return json(200, { kept: rooms.say(code, body.name, body.text, body.admin) });
     }
     if (action === 'lock') return rooms.lock(code, body.admin, body.on), json(200, { ok: true });
+    if (action === 'page-chat') return rooms.setPageChat(code, body.admin, body.on === true), json(200, { ok: true });
     // Voice, on or off, by the person who started the room, and whether it allows voice notes. Off ends every call.
     if (action === 'voice') return rooms.switchVoice(code, body.admin, body.on === true, Boolean(hear) && body.transcribe === true), json(200, { ok: true });
     // A room page in voice, by the key its feed gave it: join, leave, or one offer or answer for one other page.

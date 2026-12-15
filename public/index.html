@@ -52,6 +52,7 @@
     <h1>Room <span id="room-code" class="code"></span></h1>
     <div id="admin" hidden>
       <button id="lock" type="button" class="plain">Lock</button>
+      <button id="page-chat-switch" type="button" class="plain">Block browser chat</button>
       <button id="voice-switch" type="button" class="plain">Turn on voice</button>
       <button id="notes-switch" type="button" class="plain" hidden>Allow voice notes</button>
       <button id="close" type="button" class="plain">Close room</button>
@@ -154,6 +155,10 @@
             <p id="chat-ais" class="hint"></p>
             <button id="notes-toggle" type="button" class="plain" aria-controls="notes" hidden>Voice notes 0</button>
             <span id="notes-unseen" class="sr" role="status"></span>
+          </div>
+          <div id="chat-ignore-note" class="notice" hidden>
+            <span id="chat-ignore-text"></span>
+            <button id="chat-ignore-allow" type="button" class="plain" hidden>Allow browser chat</button>
           </div>
           <form id="say">
             <div class="field grow">

@@ -866,3 +866,22 @@ test('hosted rooms created with voice and transcribe persist both across Durable
   const got = await (await send('GET', `/api/rooms/${room.code}`)).json();
   assert.deepEqual([Boolean(got.state.voice), got.state.voice?.transcribe], [true, true]);
 });
+
+test('hosted room page-chat toggle persists across Durable Object eviction and refuses after time limit', async (t) => {
+  frozen(t);
+  const { env, post, send } = setup();
+  const [, room] = await post('/api/rooms');
+  assert.deepEqual(await post(`/api/rooms/${room.code}/page-chat`, { admin: room.admin, on: false }), [200, { ok: true }]);
+  env.ROOM.evict(room.code);
+  const got = await (await send('GET', `/api/rooms/${room.code}`)).json();
+  assert.equal(got.state.ignorePage, true);
+  assert.deepEqual(await post(`/api/rooms/${room.code}/page-chat`, { admin: room.admin, on: true }), [200, { ok: true }]);
+  env.ROOM.evict(room.code);
+  const after = await (await send('GET', `/api/rooms/${room.code}`)).json();
+  assert.equal(after.state.ignorePage, undefined);
+  // After the free room time limit ends, toggling page-chat is refused with 410.
+  clock.at += 61 * 60_000;
+  await env.ROOM.getByName(room.code).alarm();
+  const [overStatus] = await post(`/api/rooms/${room.code}/page-chat`, { admin: room.admin, on: false });
+  assert.equal(overStatus, 410);
+});

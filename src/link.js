@@ -73,8 +73,17 @@ async function runPlanFile(file, person, refuse) {
   // Nothing is printed here: the tool may have the window by now. A new room's address holds its admin key, which on
   // macOS and Linux would show on a command line other accounts can read, so there it is only in the join's own lines.
   // A join started from a room link already has that room's page open, so do not open a second tab over the new terminal window.
-  process.exitCode = await runPlan(plan, (room) => !plan.fromLink && process.env.NASC_ROOMS_TABS !== 'off' && (process.platform === 'win32' || !room.includes('#')) && openUrl(room));
-  if (process.exitCode && person) await enter();
+  if (plan.background) for (const out of [process.stdout, process.stderr]) out.on('error', () => {});
+  let failed = '';
+  process.exitCode = await runPlan(
+    plan,
+    (room) => !plan.fromLink && process.env.NASC_ROOMS_TABS !== 'off' && (process.platform === 'win32' || !room.includes('#')) && openUrl(room),
+    (msg) => (failed = msg),
+  );
+  if (process.exitCode) {
+    if (plan.background) await alertPerson(failed || 'NASC Rooms: the join did not start, so nothing was joined.');
+    else if (person) await enter();
+  }
 }
 
 // `words` are the command line's own words after open: none of the flags a join takes are read here. `--hidden`, first,
@@ -87,9 +96,13 @@ export async function openLink(words) {
   const launched = words[0] === '--hidden';
   if (launched) (words = words.slice(1)), dropMarks();
   const ai = launched ? undefined : runningIn;
-  const person = process.stdin.isTTY && process.stdout.isTTY && ai === undefined;
-  // No terminal to read it in. Never an AI tool's shell, whose refusal stays a line.
-  const hidden = launched || (ai === undefined && (!process.stdin.isTTY || !process.stdout.isTTY));
+  // Never after the launcher's word, which no launcher sends with it: that would run a plan with the names dropped and no page.
+  const planned = !launched && (words[0] === '--plan' || words[0] === '--plan-bg') && words.length === 2;
+  const bgPlan = planned && words[0] === '--plan-bg';
+  const person = !bgPlan && process.stdin.isTTY && process.stdout.isTTY && ai === undefined;
+  // No terminal to read it in (or a background plan started through conhost --headless, which still gives a console).
+  // Never an AI tool's shell, whose refusal stays a line.
+  const hidden = launched || (ai === undefined && (bgPlan || !process.stdin.isTTY || !process.stdout.isTTY));
   // What would only be printed for the person also goes in a message box or a notification, and nobody waits for an Enter.
   const refuse = async (line) => {
     console.error(line);
@@ -102,8 +115,6 @@ export async function openLink(words) {
     for (const out of [process.stdout, process.stderr]) out.on('error', () => {});
     process.on('uncaughtException', (e) => refuse(`NASC Rooms stopped because of an error: ${e?.message ?? e}`).finally(() => process.exit(1)));
   }
-  // Never after the launcher's word, which no launcher sends with it: that would run a plan with the names dropped and no page.
-  const planned = !launched && words[0] === '--plan' && words.length === 2;
   const asked = words.length === 1 ? linkOf(words[0]) : undefined;
   const code = asked?.code;
   if (words.length && !planned && !code && !(words.length === 1 && BARE.test(words[0]))) return refuse(NOT_A_LINK);

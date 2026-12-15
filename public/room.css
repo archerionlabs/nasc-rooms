@@ -158,6 +158,8 @@ html[data-tab="chat"] .bar h1 { font-size: 1.1rem; }
 html[data-tab="chat"] #room-error { min-height: 0; margin: 0; }
 html[data-tab="chat"] #chat h2.small { margin-top: 0.6rem; }
 html[data-tab="chat"] #say { flex-wrap: nowrap; margin-top: 0.4rem; padding-top: 0.6rem; }
+#chat-ignore-note { margin: 0.4rem 0 0; font-size: 0.85rem; padding: 0.5rem 0.7rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+#chat-ignore-note button { min-height: 2.25rem; padding: 0 0.7rem; font-size: 0.85rem; }
 html[data-tab="chat"] #say .field.grow { flex: 1 1 auto; min-width: 0; }
 /* As a messaging app, where the window is tall enough for it: the page is the window's height and does not scroll; the
    conversation and the notes scroll on their own, the conversation never less than a few lines, and the message box

@@ -464,6 +464,37 @@ export function codexTrusts(dir) {
   }
 }
 
+// Positive check used before writing .codex/hooks.json (e.g. nasc-rooms open --hidden deciding whether Codex Desktop
+// can run in the background): returns true ONLY when Codex's config.toml already trusts this folder AND has a
+// trusted_hash entry for all four NASC Rooms hooks at the positions where addCodex will place them.
+export function codexHooksTrusted(dir) {
+  const fold = (p) => (/^(win32|darwin)$/.test(process.platform) ? slash(p).toLowerCase() : slash(p));
+  try {
+    const file = join(dir, '.codex', 'hooks.json');
+    const existing = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).hooks ?? {} : {};
+    const expected = ['Stop', 'PreToolUse', 'UserPromptSubmit', 'SessionEnd'].map((event) => {
+      const list = Array.isArray(existing[event]) ? existing[event] : [];
+      const at = list.findIndex(isOurs);
+      const idx = at === -1 ? list.length : at;
+      return fold(`${file}:${event.replace(/[a-z](?=[A-Z])/g, '$&_').toLowerCase()}:${idx}:0`);
+    });
+    const trusted = new Set();
+    const folders = new Set();
+    let section;
+    for (const line of readFileSync(join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'config.toml'), 'utf8').split('\n')) {
+      if (/^\s*\[/.test(line)) {
+        const head = /^\s*\[(hooks\.state|projects)\.(?:'([^']*)'|("(?:[^"\\]|\\.)*"))\]\s*$/.exec(line);
+        if (!head && /^\s*\[(hooks\.state|projects)\./.test(line)) return false;
+        section = head && [head[1], fold(head[2] ?? JSON.parse(head[3]))];
+      } else if (section?.[0] === 'hooks.state' && /^\s*trusted_hash\s*=\s*"[^"]+"/.test(line)) trusted.add(section[1]);
+      else if (section?.[0] === 'projects' && /^\s*trust_level\s*=\s*"trusted"/.test(line)) folders.add(section[1]);
+    }
+    return folders.has(fold(dir)) && expected.every((k) => trusted.has(k));
+  } catch {
+    return false;
+  }
+}
+
 // A running command says it holds something by refreshing its time in the file `beat` every 30 seconds. A
 // process number could be taken by another program after a crash; a time that stops moving cannot. One that
 // is two minutes old is gone, and this command takes over and runs the clean-up, `putBack`. False while
