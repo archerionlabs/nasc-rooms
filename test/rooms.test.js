@@ -2246,7 +2246,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   const order = ['<h2 class="small">In the room</h2>', 'id="chats"', 'id="watching"', 'id="mode"', '<section id="you"', '<div id="connect">', '<h2 class="small">Start your AI</h2>', '<p>Start your AI coding tool, such as Claude Code or Codex, in this room, so its chat can read the room and post in it.</p>', 'id="click-join"', 'A chat woken by the room shows its person what was said', '<details id="terminal"', '<div id="invite">', '<h2 class="small">Invite</h2>', 'id="room-link"', 'id="copy-link"', 'id="mail-link"'].map((s) => lobby.indexOf(s));
   assert.ok(order.every((i, n) => i > (n ? order[n - 1] : -1)), order.join(' '));
   const chat = part('chat');
-  assert.deepEqual([...chat.matchAll(/ id="([a-z-]+)"/g)].map((m) => m[1]), ['chat', 'log-title', 'log', 'log-new', 'voice-line', 'voice-why', 'chat-ais', 'notes-toggle', 'notes-unseen', 'say', 'text', 'notes', 'notes-title', 'notes-head', 'notes-me', 'notes-me-text', 'notes-me-on', 'notes-me-off', 'notes-me-what', 'notes-used', 'notes-none', 'notes-copied', 'notes-list', 'notes-new']);
+  assert.deepEqual([...chat.matchAll(/ id="([a-z-]+)"/g)].map((m) => m[1]), ['chat', 'log-title', 'log', 'log-new', 'voice-line', 'voice-why', 'chat-ais', 'notes-toggle', 'notes-unseen', 'say', 'text', 'notes', 'notes-title', 'notes-head', 'notes-me', 'notes-me-text', 'notes-me-on', 'notes-me-off', 'notes-me-what', 'notes-used', 'notes-send', 'notes-send-btn', 'notes-select-all', 'notes-clear', 'notes-send-status', 'notes-none', 'notes-copied', 'notes-list', 'notes-new']);
   assert.ok(chat.includes('<div class="beside">\n        <div class="conversation">') && chat.includes('<section id="notes" aria-labelledby="notes-title" tabindex="0" hidden>\n          <h2 class="small" id="notes-title">Voice notes</h2>') && chat.includes('<p id="notes-copied" class="hint" role="status"></p>'));
   // The conversation and the notes scroll on their own, so each can take the focus for the keys; New messages and New
   // voice notes are said politely as they show; the toggle names itself and the notes it shows, and says if it is pressed.
@@ -2320,4 +2320,30 @@ test('the room page sends people who do not know each other to guest mode, as SA
   const page = readFileSync(new URL('../public/room.js', import.meta.url), 'utf8');
   assert.match(html, /With people you do not know, use the Claude Code as a guest line/);
   assert.ok(page.includes("'Claude Code as a guest': 'claude --guest'") && page.includes('nasc-rooms join ${code}${server} --tool ${tool}'));
+});
+
+test('a room can start with voice and voice notes on, and never with voice notes alone', () => {
+  const rooms = new Rooms();
+  const a = rooms.create('127.0.0.1', undefined, 'everyone', undefined, 'auto', true, false);
+  assert.deepEqual([a.voice, a.transcribe, Boolean(rooms.state(a).voice), Boolean(rooms.state(a).voice?.transcribe)], [true, false, true, false]);
+  const b = rooms.create('127.0.0.1', undefined, 'people', undefined, 'auto', true, true);
+  assert.deepEqual([b.voice, b.transcribe, Boolean(rooms.state(b).voice?.transcribe)], [true, true, true]);
+  const c = rooms.create('127.0.0.1', undefined, 'quiet', undefined, 'auto', false, true);
+  assert.deepEqual([c.voice, c.transcribe, 'voice' in rooms.state(c)], [false, false, false]);
+});
+
+test('voice notes selection formats chosen notes in order and home Start a room offers voice startup options', () => {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../public/room.js', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="start-voice-set"') && html.includes('id="home-voice"') && html.includes('id="home-voice-notes"'));
+  assert.ok(html.includes('id="notes-send"') && html.includes('id="notes-send-btn"') && html.includes('id="notes-select-all"') && html.includes('id="notes-clear"'));
+  assert.ok(page.includes("$('notes-select-all').disabled = $('notes-clear').disabled = sendingNotes;"));
+  assert.ok(page.includes("($('notes-send-btn').disabled ? $('notes-clear') : $('notes-send-btn')).focus();"));
+  assert.ok(page.includes("$('notes-select-all').focus();"));
+  const formatSelectedNotes = new Function(`${/\nfunction formatSelectedNotes\([\s\S]+?\n\}\n/.exec(page)[0]}\nreturn formatSelectedNotes;`)();
+  const formatted = formatSelectedNotes([
+    { n: 2, from: 'RJ', voice: 1, text: 'Split the parser out.' },
+    { n: 5, from: 'Alex', text: 'Keep the tests green.' },
+  ]);
+  assert.equal(formatted, 'Voice notes context:\n[note 2, RJ (voice 1)]: Split the parser out.\n[note 5, Alex]: Keep the tests green.');
 });

@@ -94,7 +94,7 @@ async function startServer(server) {
   fail(`No room server answered at ${server}, and none could be started there.`);
 }
 
-export async function joinServer(code, { server, wake, postRoom, local, name, tool, deaf, posting, ignorePage }) {
+export async function joinServer(code, { server, wake, postRoom, voice, voiceNotes, local, name, tool, deaf, posting, ignorePage }) {
   // The room is joined here, before the tool starts, so the hook never has to learn it from the chat.
   const ask = async (path, body) => {
     const res = await post(`${server}/api/rooms${path}`, body).catch(() => null);
@@ -115,7 +115,7 @@ export async function joinServer(code, { server, wake, postRoom, local, name, to
   if (local && !(await fetch(`${server}/healthz`).then((r) => r.ok, () => false))) await startServer(server);
   if (!code) {
     let made;
-    ({ code, admin, share: made } = await ask('', { pass: passSite === server ? pass : undefined, wake, ...(postRoom && { share: 'post' }) }));
+    ({ code, admin, share: made } = await ask('', { pass: passSite === server ? pass : undefined, wake, ...(postRoom && { share: 'post' }), ...(voice && { voice: true }), ...(voiceNotes && { transcribe: true }) }));
     // A server older than post rooms makes a room that shares everything, which the person did not ask for.
     if (postRoom && made !== 'post') {
       await post(`${server}/api/rooms/${code}/close`, { admin }, 3000).catch(() => {}); // the room it made instead

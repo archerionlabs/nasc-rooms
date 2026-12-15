@@ -195,9 +195,15 @@ html[data-tab="chat"] #say .field.grow { flex: 1 1 auto; min-width: 0; }
   /* With the notes shown, their own line says the state, so the voice line over the box steps out of sight, still said. */
   html[data-tab="chat"] #chat.notes-view .voice-line { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
   html[data-tab="chat"] #chat.notes-view #voice-why { display: none; } /* not a stop for the keys while out of sight */
+  html[data-tab="chat"] #notes .notes-head { position: static; } /* keep the full note list readable on narrow screens */
 }
 .log.notes { min-height: 0; }
 .notes .who { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.4rem; overflow-wrap: anywhere; }
+.notes .note-pick { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.25rem 0; cursor: pointer; }
+.notes .note-check { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--band); cursor: pointer; }
+.notes-send { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+.notes-send button { min-height: 2.75rem; padding: 0 0.75rem; font-size: 0.85rem; }
+.notes-send button:disabled { opacity: 0.55; cursor: not-allowed; }
 .notes .when { margin: 0; }
 .notes .num { color: var(--ink); font-variant-numeric: tabular-nums; }
 .notes .voice { color: var(--soft); font-weight: 400; } /* the page a note came from */

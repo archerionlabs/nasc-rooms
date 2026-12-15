@@ -64,6 +64,11 @@
       <label><input type="radio" name="shares" value="auto" checked><span><b>Everything:</b> what is typed in each chat, and each AI answer</span></label>
       <label><input type="radio" name="shares" value="post"><span><b>Only posts:</b> nothing until a person asks their AI to post</span></label>
     </fieldset>
+    <fieldset id="voice-set" class="wake">
+      <legend>Voice (experimental)</legend>
+      <label><input type="checkbox" id="start-voice"><span><b>Start with voice on:</b> joins in your browser tab so you can talk in the background without opening Chat</span></label>
+      <label id="start-voice-notes-row" hidden><input type="checkbox" id="start-voice-notes"><span><b>Allow voice notes:</b> turns speech into text notes you can select and send to the AIs</span></label>
+    </fieldset>
     <p class="hint missing" role="status"></p>
     <div class="row">
       <button type="button" class="plain cancel">Cancel</button>

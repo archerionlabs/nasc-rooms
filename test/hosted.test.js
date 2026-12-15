@@ -856,3 +856,13 @@ test('the day\'s totals keep 400 days and drop older ones', async (t) => {
   env.STARTS.evict('starts'); // and an object rebuilt from storage reads the same
   assert.deepEqual(await env.STARTS.getByName('starts').stats(), [{ day: dayOf(t0 + 400 * DAY), started: 2 }, { day: dayOf(t0 + 399 * DAY), started: 1 }]);
 });
+
+test('hosted rooms created with voice and transcribe persist both across Durable Object eviction when AI is bound', async (t) => {
+  frozen(t);
+  const { env, post, send } = setup({ AI: { run: async () => ({ text: 'ok', transcription_info: { duration: 1 } }) } });
+  const [status, room] = await post('/api/rooms', { wake: 'people', voice: true, transcribe: true });
+  assert.equal(status, 201);
+  env.ROOM.evict(room.code);
+  const got = await (await send('GET', `/api/rooms/${room.code}`)).json();
+  assert.deepEqual([Boolean(got.state.voice), got.state.voice?.transcribe], [true, true]);
+});

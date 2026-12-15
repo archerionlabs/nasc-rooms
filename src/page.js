@@ -26,7 +26,7 @@ const FILES = {
   '/favicon.ico': ['../public/favicon.ico', 'image/x-icon'],
 };
 // The fields each answer may have, every one a string.
-const FIELDS = { '/api/go': ['act', 'where', 'shares', 'code', 'name', 'tool', 'may', 'folder', 'ignorePage'], '/api/browse': [], '/api/cancel': [] };
+const FIELDS = { '/api/go': ['act', 'where', 'shares', 'voice', 'voiceNotes', 'code', 'name', 'tool', 'may', 'folder', 'ignorePage'], '/api/browse': [], '/api/cancel': [] };
 const MAX_BODY = 4096;
 const SHOWN = 20; // people of a room shown at most
 const ADMIN = /^[0-9a-f]{32}$/;
@@ -160,9 +160,15 @@ export async function showPage(link, seam, hidden) {
       server = b.where === 'official' ? home : b.where === 'local' ? LOCAL : originOf(b.where);
       if (!server) return 'That is not the address of a room server.';
       if (act === 'start' && !['auto', 'post'].includes(b.shares)) return 'Choose what the room shares.';
+      if (b.voice !== undefined && b.voice !== 'yes') return 'That is not an answer this page sends.';
+      if (b.voiceNotes !== undefined && b.voiceNotes !== 'yes') return 'That is not an answer this page sends.';
+      if ((b.voice === 'yes' || b.voiceNotes === 'yes') && act !== 'start') return 'That is not an answer this page sends.';
+      if (b.voiceNotes === 'yes' && b.voice !== 'yes') return 'That is not an answer this page sends.';
       const where = b.where === 'official' ? [] : b.where === 'local' ? ['--local'] : ['--server', server];
-      room = act === 'code' ? [code, ...where] : [...where, ...(b.shares === 'post' ? ['--post'] : [])];
+      const voiceFlags = b.voice === 'yes' ? [b.voiceNotes === 'yes' ? '--voice-notes' : '--voice'] : [];
+      room = act === 'code' ? [code, ...where] : [...where, ...(b.shares === 'post' ? ['--post'] : []), ...voiceFlags];
     }
+    if ((b.voice !== undefined || b.voiceNotes !== undefined) && act !== 'start') return 'That is not an answer this page sends.';
     // The join's own rule, and never a name that reads as a flag, such as --app or --guest.
     if (!NAME.test(b.name ?? '') || b.name.startsWith('-')) return 'Use a name of up to 40 letters, numbers, spaces, dots, dashes or apostrophes, not starting with a dash.';
     const tool = tools.find((t) => t.key === b.tool);

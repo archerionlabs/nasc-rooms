@@ -163,11 +163,15 @@ function answers() {
   const act = choices.link ? 'code' : chosen('act');
   const t = tool();
   const may = t?.may.length ? chosen('may') : undefined;
+  const voiceOn = act === 'start' && $('start-voice').checked;
+  const where = choices.link || act === 'last' ? undefined : chosen('where') === 'other' ? $('server').value.trim() : chosen('where');
   return {
     act,
     code: act === 'code' && !choices.link ? code() : undefined,
-    where: choices.link || act === 'last' ? undefined : chosen('where') === 'other' ? $('server').value.trim() : chosen('where'),
+    where,
     shares: act === 'start' ? chosen('shares') : undefined,
+    voice: voiceOn ? 'yes' : undefined,
+    voiceNotes: voiceOn && where !== 'local' && $('start-voice-notes').checked ? 'yes' : undefined,
     name: $('name').value.trim(),
     tool: t?.key,
     may,
@@ -185,6 +189,9 @@ function update() {
   $('where-legend').textContent = a.act === 'start' ? 'Where should the room be?' : 'Where is the room?';
   $('server-row').hidden = a.act === 'last' || chosen('where') !== 'other';
   $('shares-set').hidden = a.act !== 'start';
+  $('voice-set').hidden = a.act !== 'start';
+  if (!$('start-voice').checked || chosen('where') === 'local') $('start-voice-notes').checked = false;
+  $('start-voice-notes-row').hidden = !$('start-voice').checked || chosen('where') === 'local';
   $('folder-set').hidden = a.may === 'guest';
   const why = $('unasked-why');
   const warning = a.may === 'unasked' ? 'This lets the AI run anything without asking you, in a room with people who may be strangers.' : '';
@@ -215,7 +222,8 @@ function update() {
   const path = a.folder === 'picked' ? picked : choices.recent[a.folder];
   const where = a.may === 'guest' ? 'joins with room only, in a new empty folder' : path ? `works in ${path}` : '';
   const shared = a.shares === 'post' ? 'only what you ask your AI to post goes to the room' : 'what you type in that chat and each final answer of its AI go to everyone in the room';
-  $('summary').textContent = t && where ? `${t.label.replace(/:.*/, '')} ${where}, and ${shared}.${a.ignorePage ? ' Your AI ignores messages typed on the room page.' : ''}` : '';
+  const voiceNote = a.voiceNotes ? ' Voice and voice notes start on.' : a.voice ? ' Voice starts on.' : '';
+  $('summary').textContent = t && where ? `${t.label.replace(/:.*/, '')} ${where}, and ${shared}.${voiceNote}${a.ignorePage ? ' Your AI ignores messages typed on the room page.' : ''}` : '';
 }
 
 async function main() {

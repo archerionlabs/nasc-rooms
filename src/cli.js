@@ -49,8 +49,8 @@ async function openRoom() {
         .map(async (r) => {
           const now = (await fetch(`${r.server}/api/rooms/${r.room}`, { signal: AbortSignal.timeout(4000) }).then((x) => (x.ok ? x.json() : null)).catch(() => null))?.state;
           const chats = Array.isArray(now?.chats) ? now.chats.length : undefined;
-          // A locked room takes no one new, and a room of the other sharing mode is not the one this start asks for.
-          return chats === undefined || now.locked || now.limit?.over || (now.share ?? 'auto') !== (own.includes('--post') ? 'post' : 'auto') ? undefined : { ...r, chats };
+          // A locked room takes no one new, and a room of the other sharing mode or without requested voice/notes is not the one this start asks for.
+          return chats === undefined || now.locked || now.limit?.over || (now.share ?? 'auto') !== (own.includes('--post') ? 'post' : 'auto') || (own.includes('--voice') && !now.voice) || (own.includes('--voice-notes') && !now.voice?.transcribe) ? undefined : { ...r, chats };
         }),
     )
   ).filter(Boolean);
@@ -285,13 +285,16 @@ const USAGE = `nasc-rooms join [CODE] [--server URL | --local] [--name NAME] [--
                                                   the room page, where anyone with the code can type any name
                                                   Your tool's own flags after --, bypass among them, pass
                                                   through with a warning
-nasc-rooms start [same options] [--wake everyone|people|quiet] [--post]
+nasc-rooms start [same options] [--wake everyone|people|quiet] [--post] [--voice] [--voice-notes]
                                                   start a room, show its page link, and the same
                                                   --wake: who the room wakes. everyone (the default) costs
                                                   the most: every message is a paid turn on every AI
                                                   --post: a post room. Nothing is shared by itself: each AI
                                                   posts to the room only when its person asks. Every chat
                                                   that joins follows the room's mode
+                                                  --voice: start the room with voice on
+                                                  --voice-notes: start with voice and voice notes on (where
+                                                  the server has a speech model)
                                                   --local: the room stays on this computer. With no server
                                                   answering on 127.0.0.1, starts one there
                                                   NASC_ROOMS_PASS: a pass, sent only to the server it names

@@ -14,8 +14,8 @@ export class Room extends DurableObject {
   alarm() {
     return this.room.alarm();
   }
-  create(owner, limit, wake, code, share, day) {
-    return this.room.create(owner, limit, wake, code, share, day);
+  create(owner, limit, wake, code, share, day, voice, transcribe) {
+    return this.room.create(owner, limit, wake, code, share, day, voice, transcribe);
   }
 }
 

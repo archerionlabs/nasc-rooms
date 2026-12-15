@@ -243,9 +243,10 @@ test('the last step has one box, unticked from a link or not, that keeps page me
   const script = readFileSync(new URL('../src/page/open.js', import.meta.url), 'utf8');
   const last = html.slice(html.indexOf('<section id="step-may"'), html.indexOf('</section>', html.indexOf('<section id="step-may"')));
   assert.ok(last.includes('<label><input type="checkbox" id="ignore-page"><span>My AI ignores messages typed on the room page, where anyone with the room code can type any name</span></label>'), last);
-  assert.deepEqual([html.match(/type="checkbox"/g).length, /checked/.test(last)], [1, false]);
-  // Nothing on the page ticks it: only the person's own click sends it, as yes.
-  assert.doesNotMatch(script, /\.checked\s*=(?!=)/);
+  assert.deepEqual([html.match(/type="checkbox"/g).length, last.match(/type="checkbox"/g).length, /checked/.test(last)], [3, 1, false]);
+  // Nothing on the page ticks ignore-page or any box to true: only the person's own click sends yes.
+  assert.doesNotMatch(script, /\.checked\s*=(?!=)\s*(?!false\b)\S/);
+  assert.doesNotMatch(script, /ignore-page['"]\)\.checked\s*=/);
   assert.ok(script.includes("ignorePage: $('ignore-page').checked ? 'yes' : undefined"));
   assert.ok(script.includes("${a.ignorePage ? ' Your AI ignores messages typed on the room page.' : ''}"));
 });
@@ -493,4 +494,30 @@ test('a hidden join from a room link marks fromLink and does not reopen a duplic
   assert.ok(page.includes('tell(p.fromLink ? { window: true, roomUrl: `${p.server}/r/${p.code}` } : { window: true });'));
   assert.ok(link.includes("runPlan(plan, (room) => !plan.fromLink && process.env.NASC_ROOMS_TABS !== 'off' && (process.platform === 'win32' || !room.includes('#')) && openUrl(room))"));
   assert.ok(openJs.includes('else if (room.window && room.roomUrl) {') && openJs.includes('Open room ${spaced(choices.link.code)}'));
+});
+
+test('the local start page accepts voice and voiceNotes for new rooms only, and rejects invalid combinations', async () => {
+  const { http, rooms } = createApp({});
+  await new Promise((d) => http.listen(0, '127.0.0.1', d));
+  const server = `http://127.0.0.1:${http.address().port}`;
+  const run = open(undefined, { NASC_ROOMS_TABS: 'off' });
+  try {
+    const { api } = await run.page();
+    // Reject bad voice values and voice on join-by-code or last
+    assert.equal((await api('/api/go', { act: 'start', where: server, shares: 'auto', voice: 'no', name: 'RJ', tool: 'claude-app', folder: '0' })).status, 400);
+    assert.equal((await api('/api/go', { act: 'start', where: server, shares: 'auto', voiceNotes: 'yes', name: 'RJ', tool: 'claude-app', folder: '0' })).status, 400);
+    assert.equal((await api('/api/go', { act: 'code', code: 'ABCD2345EFGH', where: server, voice: 'yes', name: 'RJ', tool: 'claude-app', folder: '0' })).status, 400);
+    assert.equal((await api('/api/go', { act: 'last', voice: 'yes', name: 'RJ', tool: 'claude-app', folder: '0' })).status, 400);
+    await api('/api/cancel', {});
+    assert.equal((await run.ended).status, 0);
+    // Reject voice on a link open too
+    const { code } = rooms.create('127.0.0.1');
+    const linked = open(`nasc-rooms://join/${code}`, { NASC_ROOMS_TABS: 'off', NASC_ROOMS_TEST_OPEN_SERVER: server });
+    const linkPage = await linked.page();
+    assert.equal((await linkPage.api('/api/go', { name: 'RJ', tool: 'claude-app', voice: 'yes', folder: '0' })).status, 400);
+    await linkPage.api('/api/cancel', {});
+    assert.equal((await linked.ended).status, 0);
+  } finally {
+    http.close();
+  }
 });

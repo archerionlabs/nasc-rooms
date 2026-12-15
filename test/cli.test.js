@@ -2457,3 +2457,24 @@ test("a launcher's open --hidden reads none of the names an AI tool sets, which 
     assert.deepEqual([planted.status, planted.out.trim(), existsSync(plan), chats(), existsSync(join(other, 'Sam.prompt'))], [1, NOT_A_LINK, true, [], false]);
   });
 });
+
+test('start --voice and --voice-notes turn voice on when creating a room, and join refuses them', async () => {
+  await withServer(async ({ base, rooms, home, dir, code }) => {
+    const started = await command(['start', '--tool', 'claude', '--server', base, '--name', 'VoiceHost', '--new', '--voice'], { home, dir, env: { STANDIN_EXIT: '1' } }).ended;
+    assert.equal(started.status, 0, started.out);
+    const created = [...rooms.rooms.values()].find((r) => r.code !== code);
+    assert.ok(created, 'Expected new room created');
+    assert.deepEqual([created.voice, created.transcribe], [true, false]);
+    const startedNotes = await command(['start', '--tool', 'claude', '--server', base, '--name', 'VoiceNotesHost', '--new', '--voice-notes'], { home, dir, env: { STANDIN_EXIT: '1' } }).ended;
+    assert.equal(startedNotes.status, 0, startedNotes.out);
+    const createdNotes = [...rooms.rooms.values()].find((r) => r.code !== code && r.code !== created.code);
+    assert.ok(createdNotes, 'Expected second new room created');
+    assert.deepEqual([createdNotes.voice, createdNotes.transcribe], [true, false]); // no speech model on plain test server
+    const badJoin = await command(['join', code, '--tool', 'claude', '--server', base, '--name', 'Guest', '--voice'], { home, dir }).ended;
+    assert.equal(badJoin.status, 1);
+    assert.match(badJoin.out, /--voice is for a new room/);
+    const badJoinNotes = await command(['join', code, '--tool', 'claude', '--server', base, '--name', 'Guest', '--voice-notes'], { home, dir }).ended;
+    assert.equal(badJoinNotes.status, 1);
+    assert.match(badJoinNotes.out, /--voice-notes is for a new room/);
+  });
+});

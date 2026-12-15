@@ -130,7 +130,7 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 // and without one the server works as it always has. `req` is the web Request.
 //   start({ req, ip, body })         before a room is made: throw a RoomError to refuse (its `status`, if
 //                                    set, is the reply's), or return a limit for that room (see Rooms.create)
-//   create({ req, ip, body, wake, share })  makes the room somewhere else and returns { code, adminKey, share };
+//   create({ req, ip, body, wake, share, voice, transcribe })  makes the room somewhere else and returns { code, adminKey, share };
 //                                    this server's room cap, address limit and `start` are then the policy's to keep
 //   hear(audio)                      a speech model: base64 audio in, { text, seconds } out. Without it there are no voice
 //                                    notes: no host option, no page switch, no /hear and no room_voice
@@ -207,10 +207,12 @@ export function createHandler(env, policy, rooms, asset) {
     if (!WAKES.includes(wake)) throw new RoomError('bad_wake', `The wake mode is one of ${WAKES.join(', ')}.`);
     const share = body.share ?? 'auto';
     if (!SHARES.includes(share)) throw new RoomError('bad_share', `The sharing mode is one of ${SHARES.join(', ')}.`);
-    if (policy.create) return policy.create({ req, ip, body, wake, share });
+    const voice = body.voice === true;
+    const transcribe = voice && body.transcribe === true;
+    if (policy.create) return policy.create({ req, ip, body, wake, share, voice, transcribe });
     rooms.roomLeft(); // before the address limit too: a full server does not use up the caller's rooms for the hour
     if (!allow('new', starterOf(ip), 10, HOUR)) throw new RoomError('slow_down', 'Too many new rooms from this address. Try again in an hour.');
-    return rooms.create(starterOf(ip), await policy.start?.({ req, ip, body }), wake, undefined, share);
+    return rooms.create(starterOf(ip), await policy.start?.({ req, ip, body }), wake, undefined, share, voice, Boolean(hear) && transcribe);
   };
   // Requests that carry a chat key are counted per chat, so keys must not be free: one address
   // gets so many joins a minute.

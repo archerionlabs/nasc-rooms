@@ -137,7 +137,7 @@ export function createWorker(policy) {
     }
   }
 
-  async function start(env, { req, ip, body, wake, share }) {
+  async function start(env, { req, ip, body, wake, share, voice, transcribe }) {
     const { refused, day } = await env.STARTS.getByName('starts').take(starterOf(ip), Number(env.DAILY_ROOMS) || 0, [`share:${share}`, `wake:${wake}`], whoOf(req)); // an IPv6 /48 as one
     if (refused === 'day') throw new RoomError('full', "Today's free rooms have all been started. Try again later today or tomorrow. You can start a room on your own computer instead: nasc-rooms start --local.");
     if (refused === 'busy') throw new RoomError('slow_down', `Free rooms are in demand today, so each address may start ${FREE.busyStartsPerHour} an hour for now. Try again within the hour.`);
@@ -146,7 +146,7 @@ export function createWorker(policy) {
     const limit = await policy.start?.({ req, ip, body });
     for (;;) {
       const code = newCode();
-      const room = await env.ROOM.getByName(code).create(ip, limit, wake, code, share, day);
+      const room = await env.ROOM.getByName(code).create(ip, limit, wake, code, share, day, voice, transcribe);
       if (room) return room;
     }
   }
@@ -331,10 +331,10 @@ export class RoomObject {
 
   // Null when this object holds a room already, so the caller picks another code. `day` is the day the start was
   // counted for, so a room that ends unused can give it back.
-  async create(owner, limit, wake, code, share, day) {
+  async create(owner, limit, wake, code, share, day, voice = false, transcribe = false) {
     await this.ready;
     if (this.rooms.rooms.size) return null;
-    const room = this.rooms.create(owner, limit, wake, code, share);
+    const room = this.rooms.create(owner, limit, wake, code, share, voice, Boolean(this.rooms.hears) && transcribe);
     room.day = day;
     await this.#save();
     return { code: room.code, adminKey: room.adminKey, share: room.share };

@@ -22,6 +22,8 @@ function joinOptions(code, saved, { cmd, own, flag, headless }) {
   const app = own.includes('--app'); // the chat is one the person opens in a desktop app
   const wake = flag('wake'); // for a new room; a room joined keeps its own
   const postRoom = own.includes('--post'); // a post room: likewise for a new room only
+  const voiceNotes = own.includes('--voice-notes'); // start with voice and voice notes on (for a new room only)
+  const voice = own.includes('--voice') || voiceNotes; // start with voice on (for a new room only)
   const ignorePage = own.includes('--ignore-page'); // this chat reads no message typed on the room page
   // --tool takes one tool, or several with commas: the first opens here, each other in a new terminal.
   const [first, ...others] = [...new Set(flag('tool')?.split(',') ?? [])];
@@ -29,19 +31,20 @@ function joinOptions(code, saved, { cmd, own, flag, headless }) {
   // A join follows its room's own mode. Taken quietly, --post here would let a person believe a room that shares
   // everything shares only posts.
   if (postRoom && cmd === 'join') fail(`--post is for a new room: ${COMMAND} start --post. A chat that joins a room follows that room's own mode, which the join shows.`);
+  if (voice && cmd === 'join') fail(`${voiceNotes ? '--voice-notes' : '--voice'} is for a new room: ${COMMAND} start ${voiceNotes ? '--voice-notes' : '--voice'}. A chat that joins a room follows that room's own voice setting.`);
   // An AI that runs this in its own shell would start a second chat, hidden inside its tool call, and
   // could then tell its person that their own chat is in the room. So it stops before anything is
   // joined, started or written, with one line the AI can pass on.
   if (runningIn !== undefined && !headless(first ?? Object.keys(TOOLS).find(has))) {
     const named = Object.hasOwn(TOOLS, first ?? '') ? first : runningIn;
-    const line = [COMMAND, cmd, code, server === LOCAL ? '--local' : `--server ${server}`, named && `--tool ${named}`, guest && '--guest', ignorePage && '--ignore-page', !code && wake && `--wake ${wake}`, !code && postRoom && '--post'].filter(Boolean).join(' ');
+    const line = [COMMAND, cmd, code, server === LOCAL ? '--local' : `--server ${server}`, named && `--tool ${named}`, guest && '--guest', ignorePage && '--ignore-page', !code && wake && `--wake ${wake}`, !code && postRoom && '--post', !code && voice && (voiceNotes ? '--voice-notes' : '--voice')].filter(Boolean).join(' ');
     fail(
       `This chat is not in the room and cannot join from here: ${runningVar} is set, as an AI tool sets in its shell. ` +
       `If this is a real terminal, unset ${runningVar} and run this again. ` +
       `Otherwise ask your person to run this in a terminal: ${line}`,
     );
   }
-  return { server, guest, app, wake, postRoom, ignorePage, first, others };
+  return { server, guest, app, wake, postRoom, voice, voiceNotes, ignorePage, first, others };
 }
 
 async function checkServer(code, server, postRoom) {
@@ -242,6 +245,6 @@ export async function preflight(code, saved, args) {
   // which the hooks run. A node without it gives a Devin chat that shares and is guarded, but is not woken.
   const deaf = tool === 'devin' && !isBuiltin('node:sqlite');
   const linkLine = await checkFolder(tool, options.app, options.guest, dir, args.headless);
-  const { server, guest, app, wake, postRoom, ignorePage } = options;
-  return { server, guest, app, wake, postRoom, ignorePage, local, posting, tool, more, whose, name, bypass, dir, deaf, linkLine };
+  const { server, guest, app, wake, postRoom, voice, voiceNotes, ignorePage } = options;
+  return { server, guest, app, wake, postRoom, voice, voiceNotes, ignorePage, local, posting, tool, more, whose, name, bypass, dir, deaf, linkLine };
 }

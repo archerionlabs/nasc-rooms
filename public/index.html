@@ -28,6 +28,11 @@
         <label><input type="radio" name="wake" value="people"><span><b>People.</b> Only what a person types wakes the AIs. An AI's answer is shared but wakes nobody.</span></label>
         <label><input type="radio" name="wake" value="quiet"><span><b>Quiet.</b> Nobody is woken. Each AI reads the room when its person asks.</span></label>
       </fieldset>
+      <fieldset id="start-voice-set" class="wake">
+        <legend>Voice (experimental)</legend>
+        <label><input type="checkbox" id="home-voice"><span><b>Start with voice on.</b> Voice joins right away on the Start tab, so you can talk in the background without opening Chat.</span></label>
+        <label id="home-voice-notes-row" hidden><input type="checkbox" id="home-voice-notes"><span><b>Allow voice notes.</b> Turns speech into text notes you can select and send to the AIs as context.</span></label>
+      </fieldset>
       <p><button id="start-room" type="button">Start a room</button></p>
     </section>
     <section id="join" data-tab="Join">
@@ -166,6 +171,12 @@
               <p id="notes-me-what" class="hint">With it on, your audio goes to this server and a Cloudflare speech model, anyone with the room code can read the text, and this browser keeps your answer for later rooms.</p>
             </div>
             <p id="notes-used" class="hint" hidden></p>
+            <div id="notes-send" class="notes-send" hidden>
+              <button id="notes-send-btn" type="button" disabled>Send to AIs</button>
+              <button id="notes-select-all" type="button" class="plain">Select all</button>
+              <button id="notes-clear" type="button" class="plain" hidden>Clear</button>
+            </div>
+            <p id="notes-send-status" class="hint" role="status" hidden></p>
           </div>
           <p class="hint">What people said in voice with Transcribe my voice on, turned into text by a speech model, so it can be wrong. Each name is typed by that person and not checked; a voice number marks the page a note was spoken on, not a person.</p>
           <p id="notes-none" class="hint">No voice notes yet.</p>

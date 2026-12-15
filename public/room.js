@@ -288,9 +288,22 @@ function home() {
   tabsNow = tabs($('home-tabs'), 'Start a room or join one', askedTab, $('top'));
   goTo(askedTab);
   const fail = (e) => ($('home-error').textContent = e.message);
+  const syncHomeVoice = () => {
+    const on = $('home-voice').checked;
+    if (!on) $('home-voice-notes').checked = false;
+    $('home-voice-notes-row').hidden = !on || !HOSTED;
+  };
+  $('home-voice').addEventListener('change', syncHomeVoice);
+  syncHomeVoice();
   $('start-room').addEventListener('click', async () => {
     try {
-      const room = await call('', { wake: document.querySelector('input[name="wake"]:checked').value });
+      const voiceOn = $('home-voice').checked;
+      const transcribeOn = voiceOn && HOSTED && $('home-voice-notes').checked;
+      const room = await call('', {
+        wake: document.querySelector('input[name="wake"]:checked').value,
+        ...(voiceOn && { voice: true }),
+        ...(transcribeOn && { transcribe: true }),
+      });
       location.href = `/r/${room.code}${location.search}#admin=${room.admin}`;
     } catch (e) {
       fail(e);
@@ -329,8 +342,10 @@ function addMessage(m) {
 
 let locked = false;
 let over = false;
+let wakeMode = 'everyone';
 function showState(state) {
   locked = state.locked;
+  wakeMode = state.wake;
   $('lock').textContent = locked ? 'Unlock' : 'Lock';
   share = state.share === 'post' ? 'post' : 'auto';
   $('mode').textContent = (share === 'post' && state.wake !== 'quiet' ? `Wake mode: ${state.wake}. ${POST_WAKE}` : (MODES[state.wake] ?? '')) + (state.wake === 'everyone' ? JOIN_WAKE : '');
@@ -381,6 +396,7 @@ const notesUsed = ({ used, max }) => `${+(used / 60).toFixed(1)} of ${max / 60} 
 
 function ended() {
   stopLaunch?.();
+  over = true;
   $('ended').textContent = 'This room has ended.';
   $('ended').hidden = false;
   $('nasc-ended').hidden = !HOSTED;
@@ -739,6 +755,7 @@ function drawVoice() {
 function voiceEnded() {
   if (voice.mic) hangUp('This room has ended, and voice with it.');
   $('voice').hidden = $('voice-off').hidden = true;
+  drawNotes();
 }
 
 // The microphone is asked for before a place is taken, so a refused prompt holds none. The newcomer calls everyone
@@ -1058,8 +1075,96 @@ $('notes-me-on').addEventListener('click', () => (answerNotes(true), $('notes-me
 $('notes-me-off').addEventListener('click', () => (answerNotes(false), $('notes-me-on').focus()));
 
 // Anyone with the room code reads the notes here, in or out of the call, while the host allows them and after: on Chat,
-// beside the conversation, shown while the host allows them or there are some.
+// beside the conversation, shown while the host allows them or there are some. Checkboxes let a person pick specific notes
+// and send them into the room conversation as context for the AIs.
 let notesSeen = 0;
+const NOTES_MAX = 4000;
+const noteItems = new Map();
+let sendingNotes = false;
+let notesStatusTimer = 0;
+
+function formatSelectedNotes(list) {
+  return `Voice notes context:\n${list.map((n) => `[note ${n.n}, ${n.from}${n.voice ? ` (voice ${n.voice})` : ''}]: ${n.text}`).join('\n')}`;
+}
+function selectedNotes() {
+  return [...noteItems.values()].filter((item) => item.box.checked).map((item) => item.note).sort((a, b) => a.n - b.n);
+}
+function setNotesStatus(text, clearAfter = 0) {
+  clearTimeout(notesStatusTimer);
+  const el = $('notes-send-status');
+  el.textContent = text;
+  el.hidden = !text;
+  if (text && clearAfter) notesStatusTimer = setTimeout(() => ((el.textContent = ''), (el.hidden = true)), clearAfter);
+}
+function updateNotesSend() {
+  const allItems = [...noteItems.values()];
+  for (const item of allItems) item.box.disabled = over || sendingNotes;
+  const picked = selectedNotes();
+  const show = allItems.length > 0 && !over;
+  const hadFocus = $('notes-send').contains(document.activeElement);
+  $('notes-send').hidden = !show;
+  if (!show) {
+    setNotesStatus('');
+    if (hadFocus) ($('notes').offsetParent ? $('notes') : document.querySelector('[role="tab"][aria-selected="true"]'))?.focus();
+    return;
+  }
+  const text = picked.length ? formatSelectedNotes(picked) : '';
+  const tooLong = text.length > NOTES_MAX;
+  const btn = $('notes-send-btn');
+  btn.disabled = sendingNotes || !picked.length || tooLong;
+  btn.textContent = sendingNotes ? 'Sending...' : picked.length ? `Send ${picked.length} ${picked.length === 1 ? 'note' : 'notes'} to AIs` : 'Send to AIs';
+  $('notes-select-all').disabled = $('notes-clear').disabled = sendingNotes;
+  $('notes-select-all').hidden = picked.length === allItems.length;
+  $('notes-clear').hidden = picked.length === 0;
+  if (tooLong)
+    setNotesStatus(
+      picked.length === 1
+        ? `This note is ${text.length} characters (max ${NOTES_MAX} per message). Use Copy to point your AI at it by number instead.`
+        : `Selected notes are ${text.length} characters (max ${NOTES_MAX} per message). Uncheck a few notes to send in smaller batches.`,
+    );
+  else if (/^(Selected notes are|This note is) /.test($('notes-send-status').textContent)) setNotesStatus('');
+}
+
+$('notes-select-all').addEventListener('click', () => {
+  if (sendingNotes || over) return;
+  for (const item of noteItems.values()) item.box.checked = true;
+  updateNotesSend();
+  ($('notes-send-btn').disabled ? $('notes-clear') : $('notes-send-btn')).focus();
+});
+$('notes-clear').addEventListener('click', () => {
+  if (sendingNotes || over) return;
+  for (const item of noteItems.values()) item.box.checked = false;
+  updateNotesSend();
+  $('notes-select-all').focus();
+});
+$('notes-send-btn').addEventListener('click', async () => {
+  if (sendingNotes || over) return;
+  const picked = selectedNotes();
+  if (!picked.length) return;
+  const text = formatSelectedNotes(picked);
+  if (text.length > NOTES_MAX) return updateNotesSend();
+  if (!$('name').checkValidity()) return void (tabsNow.pick('start'), $('name').focus(), $('name').reportValidity());
+  sendingNotes = true;
+  setNotesStatus('');
+  updateNotesSend();
+  try {
+    const res = await call(`/${code}/say`, { name: remember($('name').value.trim()), text, ...(admin && { admin }) });
+    if (res.kept) {
+      for (const n of picked) noteItems.get(n.n).box.checked = false;
+      const count = `${picked.length} voice ${picked.length === 1 ? 'note' : 'notes'}`;
+      setNotesStatus(`Sent ${count} to the room${wakeMode === 'quiet' ? '. In quiet mode, ask your AI to read the room.' : ' for the AIs.'}`, 6000);
+    } else {
+      setNotesStatus('Could not send: this room has reached its message limit.');
+    }
+  } catch (e) {
+    setNotesStatus(e.message);
+  } finally {
+    sendingNotes = false;
+    updateNotesSend();
+    if (!over) ($('notes-send-btn').disabled ? (!$('notes-select-all').hidden ? $('notes-select-all') : $('notes')) : $('notes-send-btn')).focus();
+  }
+});
+
 function addNote(n) {
   const li = document.createElement('li');
   const who = document.createElement('div');
@@ -1068,6 +1173,14 @@ function addNote(n) {
   when.className = 'when';
   when.dateTime = new Date(n.at).toISOString();
   when.textContent = clock(n.at);
+  // Checkbox + number: selecting notes lets a person send chosen voice notes into the room for the AIs.
+  const pick = document.createElement('label');
+  pick.className = 'note-pick';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.className = 'note-check';
+  box.setAttribute('aria-label', `Select voice note ${n.n}`);
+  box.addEventListener('change', updateNotesSend);
   // The number a person can give their AI, read out as "note 12". Copy puts "voice note 12" on the clipboard for that.
   const num = document.createElement('span');
   num.className = 'num';
@@ -1075,6 +1188,7 @@ function addNote(n) {
   said.className = 'sr';
   said.textContent = 'note ';
   num.append(said, String(n.n));
+  pick.append(box, num);
   const copyIt = document.createElement('button');
   copyIt.type = 'button';
   copyIt.className = 'plain';
@@ -1086,18 +1200,20 @@ function addNote(n) {
       () => `Could not copy. Type "voice note ${n.n}" in your chat.`,
     ).then((said) => (($('notes-copied').textContent = said), setTimeout(() => ($('notes-copied').textContent = ''), 6000))));
   // The voice number marks the page whose microphone it came from, which a name typed twice or changed does not.
-  who.append(num, ' ', when, ' ', n.from, ...(n.voice ? [Object.assign(document.createElement('span'), { className: 'voice', textContent: `voice ${n.voice}` })] : []), copyIt);
+  who.append(pick, ' ', when, ' ', n.from, ...(n.voice ? [Object.assign(document.createElement('span'), { className: 'voice', textContent: `voice ${n.voice}` })] : []), copyIt);
   const body = document.createElement('p');
   body.className = 'body';
   body.textContent = n.text;
   li.append(who, body);
   $('notes-list').append(li);
+  noteItems.set(n.n, { note: n, box });
   notesSeen = n.n;
   drawNotes();
 }
 function drawNotes() {
   $('notes').hidden = !notesSeen && !voice.allow;
   $('notes-none').hidden = notesSeen > 0;
+  updateNotesSend();
 }
 // ---- End of voice ------------------------------------------------------------------------------------------------
 

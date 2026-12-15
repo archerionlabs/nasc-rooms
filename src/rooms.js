@@ -154,14 +154,15 @@ export class Rooms {
   // Without a limit, a room ends by its idle and age limits. `wake` is one of WAKES and `share` one of SHARES,
   // both checked by the caller and fixed for the room's life.
   // `code` is for a host that picks the code first, such as one that stores each room under its code.
-  create(owner, limit, wake = 'everyone', code, share = 'auto') {
+  create(owner, limit, wake = 'everyone', code, share = 'auto', voice = false, transcribe = false) {
     this.roomLeft();
     while (!code || this.rooms.has(code)) code = newCode();
     const t = this.now();
+    const voiceOn = Boolean(voice);
     const room = {
       code, adminKey: newKey(), owner, createdAt: t, lastAt: t, locked: false, wake, share,
-      chats: new Map(), gone: new Map(), messages: [], aiStreak: 0, listeners: new Set(), chars: 0, voice: false, pages: new Map(),
-      transcribe: false, notes: [], heard: 0,
+      chats: new Map(), gone: new Map(), messages: [], aiStreak: 0, listeners: new Set(), chars: 0, voice: voiceOn, pages: new Map(),
+      transcribe: voiceOn && Boolean(transcribe), notes: [], heard: 0,
       limit: limit && { warn: '', ended: 'It reached its time limit.', ...limit, warned: false, over: false },
     };
     this.rooms.set(code, room);

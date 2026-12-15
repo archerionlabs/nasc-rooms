@@ -1252,3 +1252,23 @@ both('a closing chat leaves the room over the hook API', async (host) => {
     assert.equal(rooms.get(code).chats.size, 0);
   });
 });
+
+both('POST /api/rooms can start a room with voice on, and enables voice notes only when the server has a speech model', async (host) => {
+  await withServer(host, async ({ base, post }) => {
+    const a = await post('/api/rooms', { wake: 'people', voice: true, transcribe: true });
+    const stA = (await (await fetch(`${base}/api/rooms/${a.code}`)).json()).state;
+    assert.deepEqual([stA.wake, Boolean(stA.voice), Boolean(stA.voice?.transcribe)], ['people', true, false]);
+    const b = await post('/api/rooms', { transcribe: true });
+    const stB = (await (await fetch(`${base}/api/rooms/${b.code}`)).json()).state;
+    assert.equal('voice' in stB, false);
+  });
+  const model = {
+    hear: async () => ({ text: 'hello', seconds: 1 }),
+    ai: { run: async () => ({ text: 'hello', transcription_info: { duration: 1 } }) },
+  };
+  await withModel(host, model, async ({ base, post }) => {
+    const c = await post('/api/rooms', { wake: 'quiet', voice: true, transcribe: true });
+    const stC = (await (await fetch(`${base}/api/rooms/${c.code}`)).json()).state;
+    assert.deepEqual([stC.wake, Boolean(stC.voice), stC.voice?.transcribe], ['quiet', true, true]);
+  });
+});
