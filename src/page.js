@@ -13,7 +13,7 @@ import { HEADERS, LOOPBACK, OFFICIAL, ROOM_CODE } from './rooms.js';
 import { cliArgs, COMMAND, envBypass, HOME, LOCAL, originOf, serverOf, TOOLS, TYPED_CODE } from './cli-env.js';
 import { cleanups, codexHooksTrusted, gitTracks, putAllBack } from './folder.js';
 import { NAME } from './preflight.js';
-import { savedRoom } from './room-client.js';
+import { readRecentName, rememberName, savedRoom } from './room-client.js';
 import { singleProgram } from './runtime.js';
 import { alertPerson, browseFolder, dropTyped, ended, folderProblem, joinArgs, launch, openTerminal, openUrl, recentFolders, startHidden, toolChoices, typed } from './terminal.js';
 
@@ -291,7 +291,7 @@ export async function showPage(link, seam, hidden) {
           link: link && { code: link.code, host: new URL(link.server).host, room: await roomOf(link), tool: link.tool, toolName: link.tool && (TOOLS[link.tool] ?? `the ${link.tool.startsWith('codex') ? 'Codex' : 'Claude Code'} desktop app`) },
           host: home && new URL(home).host,
           last: link ? undefined : savedRoom()?.[0],
-          name: link ? '' : account, // from a link, no name is offered
+          name: readRecentName() || (link ? '' : account), // pre-fill the person's own saved name, never the OS account name on a link
           namePattern: NAME.source,
           tools: tools.map((t) => ({
             key: t.key, label: t.label, app: !t.may.length, may: t.may.map(({ key, label }) => ({ key, label })),
@@ -318,6 +318,7 @@ export async function showPage(link, seam, hidden) {
         going = true; // one go only: anything after this is refused
         const p = plan(body);
         if (typeof p === 'string') return (going = false), refuse(res, 400, p); // nothing ran, so the page may answer again
+        rememberName(body.name);
         send(res, 200, { ok: true });
         return run(p).then(end, () => end(1)); // a join that could not start: the window says so and waits
       }

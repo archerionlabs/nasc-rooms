@@ -1247,32 +1247,30 @@ test('the room page joins voice by itself once the host turns it on, with the br
   p.state({ max: 5, people: [{ id: 'me', name: 'Kim' }] });
   await p.settle();
   assert.deepEqual(p.asked, ['mic']); // once
-  // Voice off hangs up; on again, the page joins again, muted, since it had the microphone already: a browser may give it
-  // again without asking while it still says it would ask. The person's Mute stays on too.
+  // Voice off hangs up; on again, the page joins again unmuted, and Mute stays available.
   p.state(undefined);
   assert.deepEqual([p.voice.joined, p.track.stopped, p.said()], [false, true, 'Voice was turned off, so the call ended.']);
   p.state(ON);
   await p.settle();
-  assert.deepEqual([p.asked.length, p.voice.joined, p.track.enabled, p.said()], [2, true, false, 'You are in voice, muted. Press Unmute to talk.']);
-  // A page whose feed comes back joins again under its new key, muted the same way.
+  assert.deepEqual([p.asked.length, p.voice.joined, p.track.enabled, p.said()], [2, true, true, 'You joined voice.']);
+  // A page whose feed comes back joins again under its new key, unmuted the same way.
   p.hello();
   p.state(ON);
   await p.settle();
-  assert.deepEqual([p.asked.length, p.voice.joined, p.track.enabled], [3, true, false]);
+  assert.deepEqual([p.asked.length, p.voice.joined, p.track.enabled], [3, true, true]);
 });
 
-test('where the browser will not ask, as when this site already has the microphone, the page joins voice muted and says so; where it cannot tell, it takes it to ask', async () => {
+test('where the browser already has microphone permission, the page joins voice unmuted and Mute still toggles it', async () => {
   const p = voicePage({ granted: true });
   p.hello();
   p.state(ON);
   await p.settle();
-  assert.deepEqual([p.voice.joined, p.track.enabled, p.$('voice-mute').textContent, p.said()], [true, false, 'Unmute', 'You are in voice, muted. Press Unmute to talk.']);
+  assert.deepEqual([p.voice.joined, p.track.enabled, p.$('voice-mute').textContent, p.said()], [true, true, 'Mute', 'You joined voice.']);
   p.fire('voice-mute:click');
-  assert.deepEqual([p.track.enabled, p.$('voice-mute').textContent, p.said()], [true, 'Mute', 'Your microphone is on.']); // and no longer says muted
+  assert.deepEqual([p.track.enabled, p.$('voice-mute').textContent, p.said()], [false, 'Unmute', 'You are muted.']);
   p.fire('voice-mute:click');
-  assert.deepEqual([p.track.enabled, p.said()], [false, 'You are muted.']);
-  p.fire('voice-mute:click');
-  // A click on Join voice is the person's own yes: no mute then.
+  assert.deepEqual([p.track.enabled, p.$('voice-mute').textContent, p.said()], [true, 'Mute', 'Your microphone is on.']);
+  // A click on Join voice also joins unmuted and focuses Mute.
   p.fire('voice-leave:click');
   p.fire('voice-join:click');
   await p.settle();
@@ -1520,23 +1518,23 @@ test('push to talk keeps the microphone off but while Talk, or Space where it ty
   assert.equal(later.fire('window:keydown', { key: ' ' }).prevented, undefined);
 });
 
-test('a page that joins by itself is unmuted only if a person could have answered the browser: not on a grant faster than a person, one while the tab was hidden, or one in a tab that had the microphone, a reload included', async () => {
+test('voice starts unmuted on every join (prompted, fast grant, hidden tab, reload, or Join voice click) unless push to talk is on', async () => {
   // Held open as a person reads and answers, over a second while in view: unmuted.
   const person = voicePage();
   person.hello();
   person.state(ON);
   await person.settle();
   assert.deepEqual([person.track.enabled, person.said()], [true, 'You joined voice.']);
-  // The browser said it would ask, or could not say, but gave the microphone at once: muted, and said so.
+  // Fast grants and already-granted permissions still start unmuted with Mute ready.
   for (const permissions of [true, 'throws', false]) {
     const fast = voicePage({ permissions });
     fast.opt.answerMs = 50;
     fast.hello();
     fast.state(ON);
     await fast.settle();
-    assert.deepEqual([fast.voice.joined, fast.track.enabled, fast.$('voice-mute').textContent, fast.said()], [true, false, 'Unmute', 'You are in voice, muted. Press Unmute to talk.'], String(permissions));
+    assert.deepEqual([fast.voice.joined, fast.track.enabled, fast.$('voice-mute').textContent, fast.said()], [true, true, 'Mute', 'You joined voice.'], String(permissions));
   }
-  // Long, but while the tab was hidden: only the 100 ms in view count, so muted.
+  // Tab hidden during grant: still unmuted.
   const hidden = voicePage();
   let answer;
   hidden.opt.wait = new Promise((done) => (answer = done));
@@ -1551,8 +1549,8 @@ test('a page that joins by itself is unmuted only if a person could have answere
   hidden.opt.answerMs = 100;
   answer();
   await hidden.settle();
-  assert.deepEqual([hidden.voice.joined, hidden.track.enabled], [true, false]);
-  // A reload in a tab that had the microphone: muted, however long the browser took; another tab is new.
+  assert.deepEqual([hidden.voice.joined, hidden.track.enabled], [true, true]);
+  // A reload in a tab that had the microphone also joins unmuted.
   const session = new Map();
   const first = voicePage({ session });
   first.hello();
@@ -1563,7 +1561,7 @@ test('a page that joins by itself is unmuted only if a person could have answere
   reloaded.hello();
   reloaded.state(ON);
   await reloaded.settle();
-  assert.deepEqual([reloaded.track.enabled, reloaded.said()], [false, 'You are in voice, muted. Press Unmute to talk.']);
+  assert.deepEqual([reloaded.track.enabled, reloaded.said()], [true, 'You joined voice.']);
   const other = voicePage();
   other.hello();
   other.state(ON);
@@ -1600,18 +1598,21 @@ test('after a join with no click, the Space bar is not Talk until the person pre
     assert.equal(p.fire('window:keydown', { key: ' ' }).prevented, undefined, focus.tag);
     assert.equal(p.track.enabled, false, focus.tag);
   }
-  // Unmute arms it too, without push to talk.
+  // Muting then unmuting arms Space bar for push to talk too, and push to talk off respects an explicit mute.
   const q = voicePage({ granted: true });
   q.hello();
   q.state(ON);
   await q.settle();
+  assert.equal(q.track.enabled, true);
+  q.fire('voice-mute:click'); // explicitly muted
+  assert.equal(q.track.enabled, false);
   q.$('voice-ptt').checked = true;
   q.fire('voice-ptt:change');
   assert.equal(q.fire('window:keydown', { key: ' ' }).prevented, undefined);
   q.$('voice-ptt').checked = false;
   q.fire('voice-ptt:change');
-  assert.equal(q.track.enabled, false); // muted still: push to talk off does not open it
-  q.fire('voice-mute:click');
+  assert.equal(q.track.enabled, false); // muted still: push to talk off does not override an explicit mute
+  q.fire('voice-mute:click'); // unmute arms Space bar
   q.$('voice-ptt').checked = true;
   q.fire('voice-ptt:change');
   assert.equal(q.fire('window:keydown', { key: ' ' }).prevented, true);

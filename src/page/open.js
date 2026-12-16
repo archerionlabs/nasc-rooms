@@ -239,11 +239,11 @@ async function main() {
     $('installed').hidden = false;
   }
   const link = choices.link;
+  $('name').value = choices.name ?? '';
   if (link) {
     $('asked').textContent = `A web page asked to bring ${link.tool ? link.toolName : 'your AI'} into room ${spaced(link.code)} on ${link.host}.`;
     showRoom(link.room);
   } else {
-    $('name').value = choices.name;
     $('official-label').textContent = `On ${choices.host}`;
     $('where-hint').textContent = `A room on ${choices.host} can be joined from other computers, and what is shared in it passes through that server. A room on this computer stays on it.`;
     if (choices.last) {

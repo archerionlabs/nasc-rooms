@@ -6,6 +6,7 @@ import { ROOM_CODE, SHARES } from './rooms.js';
 import { VERSION } from './version.js';
 import { fail, HOME, cliArgs, UPDATE, TOOLS, older, onPath } from './cli-env.js';
 import { writeJson } from './folder.js';
+import { NAME } from './preflight.js';
 
 // Who a room wakes, set when it starts, as the join command tells its person.
 export const WAKES = {
@@ -15,7 +16,7 @@ export const WAKES = {
 };
 
 const LAST = join(HOME, 'last.json'); // the room nasc-rooms start started last here, for nasc-rooms join with no code
-const RECENT = join(HOME, 'recent.json'); // folders of earlier joins, for the guided start
+const RECENT = join(HOME, 'recent.json'); // folders of earlier joins and last-chosen name for open/guided start
 
 // A timer set further ahead than this fires at once.
 const TIMER_MAX = 2 ** 31;
@@ -63,6 +64,25 @@ export function readRecent() {
   } catch {
     return [];
   }
+}
+
+// The name this person last typed in NASC Rooms on this computer, or '' if none was saved yet.
+export function readRecentName() {
+  try {
+    const { name } = JSON.parse(readFileSync(RECENT, 'utf8'));
+    const clean = typeof name === 'string' ? name.trim() : '';
+    return clean && NAME.test(clean) && !clean.startsWith('-') ? clean : '';
+  } catch {
+    return '';
+  }
+}
+
+export function rememberName(name) {
+  const clean = typeof name === 'string' ? name.trim() : '';
+  if (!clean || !NAME.test(clean) || clean.startsWith('-')) return;
+  try {
+    writeJson(RECENT, { folders: readRecent(), name: clean });
+  } catch {}
 }
 
 // The room `nasc-rooms start` started last on this machine, and its server, for `nasc-rooms join` with no code.
@@ -161,7 +181,8 @@ export function rememberJoin({ server, guest, dir }, { room, admin }) {
   // The guided start offers this folder next time, but not a guest's, which goes when the chat closes,
   // nor the home folder or one above it, which the guided start does not offer.
   try {
-    if (!guest && !noProjectFolder(dir)) writeJson(RECENT, { folders: [dir, ...readRecent().filter((x) => x !== dir)].slice(0, 5) });
+    const savedName = readRecentName();
+    if (!guest && !noProjectFolder(dir)) writeJson(RECENT, { folders: [dir, ...readRecent().filter((x) => x !== dir)].slice(0, 5), ...(savedName && { name: savedName }) });
   } catch {} // a note for the guided start, never a reason for a join to fail once it is in the room
 }
 

@@ -696,7 +696,7 @@ const left = (out) => tabKept(`nasc-rooms-left-voice-${code}`, out);
 // This tab has had the microphone, a reload included: a browser may give it again without asking and still say it asks.
 const hadMic = (had) => tabKept('nasc-rooms-had-mic', had);
 // The person has acted for voice in this tab: answered the browser's question, or pressed Join voice, Unmute or Talk.
-// Until then the Space bar is not Talk, so push to talk cannot open a microphone that joined muted with no click.
+// Until then the Space bar is not Talk, so push to talk stays off-mic after an unprompted join until Talk is pressed.
 const armed = (on) => tabKept('nasc-rooms-armed', on);
 // The person turned Transcribe my voice off in this tab for this room: a rejoin, after a dropped feed or voice off and on,
 // leaves it off, whatever this browser's answer, as a Yes given in another tab does. Nothing else sets it.
@@ -835,10 +835,8 @@ function voiceEnded() {
 
 // The microphone is asked for before a place is taken, so a refused prompt holds none. The newcomer calls everyone
 // already in voice, and they only answer. `auto`: the page joins by itself, as voice is on. A page the server would
-// refuse is not asked for its microphone. A page that joins by itself is unmuted only if a person could have answered
-// the browser's question; it joins muted when the browser said it would not ask, when this tab had the microphone before,
-// a reload included, or when the microphone came faster than a person can answer while the page was in view. So no
-// microphone goes live without a click. A name left empty joins as Guest.
+// refuse is not asked for its microphone. Voice joins unmuted (unless push to talk is on); the Mute button can mute
+// it at any time. A name left empty joins as Guest.
 async function joinVoice(auto, fromChat = false) {
   voice.tried = true;
   if (!isSecureContext) return voiceSay('Voice needs this page over https.');
@@ -848,14 +846,14 @@ async function joinVoice(auto, fromChat = false) {
   voice.joining = $('voice-join').disabled = $('chat-voice-join').disabled = true;
   const before = auto && hadMic();
   const asks = !auto || (!before && (await micAsks()));
-  voiceSay(!auto ? 'Asking for your microphone.' : asks ? 'Voice is on. Allow your microphone to join, or block it to stay out.' : 'Joining voice, muted.');
+  voiceSay(!auto ? 'Asking for your microphone.' : asks ? 'Voice is on. Allow your microphone to join, or block it to stay out.' : 'Joining voice.');
   try {
     const asked = shownClock();
     voice.mic = await navigator.mediaDevices.getUserMedia({ audio: true });
     const answered = !auto || (asks && shownClock() - asked >= ANSWER_MS);
     hadMic(true);
     if (answered) armed(true);
-    Object.assign(voice, { muted: !answered, holding: false });
+    Object.assign(voice, { muted: false, holding: false });
     setMic(); // before any call carries it
     const { peers } = await talk({ join: remember($('name').value.trim()), ...(admin && { admin }) });
     if (!voice.mic) return void talk({ leave: true }).catch(() => {}); // hung up while the join was on its way
@@ -863,7 +861,7 @@ async function joinVoice(auto, fromChat = false) {
     drawVoice();
     if (!auto) (fromChat ? (voice.ptt ? $('chat-voice-talk') : $('chat-voice-mute')) : (voice.ptt ? $('voice-talk') : $('voice-mute'))).focus(); // a page that joined by itself takes no focus
     const noting = voice.allow && notes.answer === 'yes' && !notesOffHere();
-    voiceSay(`${voice.ptt ? 'You are in voice, with push to talk: hold Talk, or the Space bar, to speak.' : voice.muted ? 'You are in voice, muted. Press Unmute to talk.' : 'You joined voice.'}${noting ? ' Transcribe my voice is on.' : voice.allow && !notes.answer ? ` ${ask()}` : ''}`);
+    voiceSay(`${voice.ptt ? 'You are in voice, with push to talk: hold Talk, or the Space bar, to speak.' : 'You joined voice.'}${noting ? ' Transcribe my voice is on.' : voice.allow && !notes.answer ? ` ${ask()}` : ''}`);
     if (noting) wantNotes(true, true);
     for (const id of peers) {
       const c = voiceCall(id);

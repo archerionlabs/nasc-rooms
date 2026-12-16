@@ -525,3 +525,40 @@ test('the local start page accepts voice and voiceNotes for new rooms only, and 
     http.close();
   }
 });
+
+test('a saved name in recent.json pre-fills future link joins without ever leaking the OS account name on a fresh install', async () => {
+  const { http, rooms } = createApp({});
+  await new Promise((d) => http.listen(0, '127.0.0.1', d));
+  const server = `http://127.0.0.1:${http.address().port}`;
+  const home = mkdtempSync(join(tmpdir(), 'nasc-rooms-name-home-'));
+  const dir = mkdtempSync(join(tmpdir(), 'nasc-rooms-name-dir-'));
+  const { code } = rooms.create('127.0.0.1');
+  try {
+    // 1. Fresh home with no recent.json at all: link join leaves name empty (never offers OS account name).
+    const first = open(`nasc-rooms://join/${code}`, { NASC_ROOMS_TABS: 'off', NASC_ROOMS_TEST_OPEN_SERVER: server }, { home });
+    const firstPage = await first.page();
+    assert.equal((await firstPage.api('/api/choices')).body.name, '');
+    await firstPage.api('/api/cancel', {});
+    await first.ended;
+
+    // 2. Once recent.json holds a name the person chose (e.g. after a prior join), future link joins pre-fill it.
+    writeFileSync(join(home, 'recent.json'), JSON.stringify({ folders: [dir], name: 'RJ' }));
+    const second = open(`nasc-rooms://join/${code}`, { NASC_ROOMS_TABS: 'off', NASC_ROOMS_TEST_OPEN_SERVER: server }, { home });
+    const secondPage = await second.page();
+    assert.equal((await secondPage.api('/api/choices')).body.name, 'RJ');
+    await secondPage.api('/api/cancel', {});
+    await second.ended;
+
+    // 3. Invalid, whitespace-only, or leading-space flag-like names in recent.json are ignored.
+    for (const bad of ['--guest', '   ', ' --guest']) {
+      writeFileSync(join(home, 'recent.json'), JSON.stringify({ folders: [dir], name: bad }));
+      const check = open(`nasc-rooms://join/${code}`, { NASC_ROOMS_TABS: 'off', NASC_ROOMS_TEST_OPEN_SERVER: server }, { home });
+      const checkPage = await check.page();
+      assert.equal((await checkPage.api('/api/choices')).body.name, '', JSON.stringify(bad));
+      await checkPage.api('/api/cancel', {});
+      await check.ended;
+    }
+  } finally {
+    http.close();
+  }
+});

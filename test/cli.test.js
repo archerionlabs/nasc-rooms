@@ -2331,7 +2331,7 @@ test("nasc-rooms open: not in an AI's shell, one window at a time, and a start o
     const { body: choices } = await api('/api/choices');
     assert.deepEqual(choices.tools.filter((t) => t.blocked).map((t) => t.key), ['copilot', 'devin']);
     assert.ok(choices.tools.find((t) => t.key === 'devin').blocked.startsWith('DEVIN_PERMISSION_MODE is set here, which lets Devin CLI run anything unasked'));
-    assert.deepEqual([choices.name, choices.recent, choices.link.code], ['', [other], code]); // no name offered
+    assert.deepEqual([choices.name, choices.recent, choices.link.code], ['Ivy', [other], code]); // remembers the person's own last-chosen name, never the OS account name
     const fine = { name: 'Ora', tool: 'opencode', may: 'usual', folder: '0' };
     for (const wrong of [
       { name: '--app' }, { name: '--guest' }, { name: '--' }, { name: '-x' }, { name: '' }, { name: 'a"b' }, { name: 'x'.repeat(41) }, { name: undefined },
