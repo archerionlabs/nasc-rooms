@@ -210,7 +210,7 @@ test('the alarm is set for the next thing a sweep must do, and the warning, the 
   assert.equal((await heard()).state.limit.warned, true);
   assert.equal(store.alarm, t0 + 60 * MINUTE);
   await ring(code);
-  assert.equal((await heard()).message.text, 'This room has ended. A free room lasts an hour. If you love NASC Rooms, NASC, the full product, has a deeper version of rooms: https://archerionlabs.com/nasc?r=rooms-ended');
+  assert.equal((await heard()).message.text, 'This room has ended. A free room lasts an hour. If you love NASC Rooms, NASC, the full product, has a deeper version of rooms: https://archerionlabs.com/nasc/rooms?r=rooms-ended');
   assert.equal((await heard()).state.limit.over, true);
   assert.equal(store.alarm, t0 + 70 * MINUTE + 1); // ten minutes after its end it goes, not two hours after its last message
   await ring(code);
@@ -243,7 +243,7 @@ test('starts are limited per address an hour and a day, and in all per day, and 
   assert.deepEqual(await start('2001:db8::6'), [429, 'This address has started 20 rooms in the last day. Try again later.']);
   for (let i = 1; i <= 10; i++) assert.equal(await start('203.0.113.' + i), 201); // 31 today
   for (let i = 1; i <= 31; i++) assert.equal(await start('198.51.100.' + i), 201); // the sixty-second today
-  assert.deepEqual(await start('198.51.100.40'), [503, "Today's free rooms have all been started. Try again later today or tomorrow. You can start a room on your own computer instead: nasc-rooms start --local."]);
+  assert.deepEqual(await start('198.51.100.40'), [503, "Today's free rooms have all been started. Try again later today or tomorrow. You can start a room on your own computer instead: nasc-rooms start --local, or use NASC: https://archerionlabs.com/nasc/rooms?r=rooms-page"]);
   clock.at += HOUR;
   assert.equal((await start('198.51.100.40'))[0], 503); // an hour on, the day's cap still holds
   clock.at += 24 * HOUR;

@@ -1163,7 +1163,7 @@ both('the page and its files carry the security headers, and the page links to i
     // The tab's icon, byte for byte.
     assert.deepEqual(Buffer.from(await (await fetch(`${base}/favicon.ico`)).arrayBuffer()), readFileSync(new URL('../public/favicon.ico', import.meta.url)));
     assert.match(await (await fetch(base)).text(), /under the AGPL-3\.0: <a id="source" href="https:\/\/github\.com\/archerionlabs\/nasc-rooms">get the source code<\/a>/);
-    assert.match(await (await fetch(base)).text(), /No account needed\. <span id="nasc-pitch" hidden>Love NASC Rooms\? <a href="https:\/\/archerionlabs\.com\/nasc\?r=rooms-page">NASC, the full product<\/a>, has a deeper version of rooms\. <\/span><a href="\/privacy">/);
+    assert.match(await (await fetch(base)).text(), /No account needed\. <span id="nasc-pitch" hidden>Love NASC Rooms\? <a href="https:\/\/archerionlabs\.com\/nasc\/rooms\?r=rooms-page">NASC, the full product<\/a>, has a deeper version of rooms\. <\/span><a href="\/privacy">/);
     // The home page links to both, and each says which service it covers, since any copy of the server serves them.
     assert.match(await (await fetch(base)).text(), /<a href="\/privacy">Privacy<\/a> · <a href="\/terms">Terms<\/a>/);
     for (const path of ['/privacy', '/terms']) {
@@ -1187,7 +1187,7 @@ both('the page shows the install step and a report link, and only the official s
     assert.match(html, /With npm on Windows, if PowerShell says running scripts is disabled, type <code>npm\.cmd<\/code> and <code>nasc-rooms\.cmd<\/code> in place of <code>npm<\/code> and <code>nasc-rooms<\/code>, or use Command Prompt\./);
     // A real link, drawn by the page and not from message text, which is always drawn as text. Hidden until the room
     // has ended, by its time limit (showState) or by a close or a lookup that fails (ended), and then only on our server.
-    assert.match(html, /<p id="nasc-ended" hidden>A room forgets when it ends\. <a href="https:\/\/archerionlabs\.com\/nasc\?r=rooms-ended">NASC keeps what it worked out\.<\/a><\/p>/);
+    assert.match(html, /<p id="nasc-ended" hidden>A room forgets when it ends\. <a href="https:\/\/archerionlabs\.com\/nasc\/rooms\?r=rooms-ended">NASC keeps what it worked out\.<\/a><\/p>/);
     assert.ok(page.includes(`const HOSTED = location.origin === '${OFFICIAL}';`));
     assert.ok(page.includes("$('nasc-ended').hidden = !(over && HOSTED);") && page.includes("$('nasc-ended').hidden = !HOSTED;"));
     // The GitHub link everywhere; the email and the footer's line about NASC hidden unless the page is on our server.

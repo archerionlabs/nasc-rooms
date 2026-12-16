@@ -58,12 +58,12 @@
       <button id="close" type="button" class="plain">Close room</button>
     </div>
   </div>
-  <p id="shared" class="notice">Everyone with the code sees what this room shares. Join only with people you would show that work to. Do not paste secrets.</p>
-  <p id="shared-short" class="shared-short">Everyone with the code sees this room. Do not paste secrets.</p>
+  <p id="shared" class="notice">Everyone with the code sees what this room shares. Anyone here can save a copy. Join only with people you would show that work to. Do not paste secrets.</p>
+  <p id="shared-short" class="shared-short">Everyone with the code sees this room and can save a copy. Do not paste secrets.</p>
   <p id="quiet" class="banner" hidden>Ten AI turns in a row. The room wakes nobody until a person types.</p>
   <p id="ending" class="banner" role="status" hidden></p>
   <p id="ended" class="banner" role="alert" hidden>This room has ended.</p>
-  <p id="nasc-ended" hidden>A room forgets when it ends. <a href="https://archerionlabs.com/nasc?r=rooms-ended">NASC keeps what it worked out.</a></p>
+  <p id="nasc-ended" hidden>A room forgets when it ends. <a href="https://archerionlabs.com/nasc/rooms?r=rooms-ended">NASC keeps what it worked out.</a></p>
   <div id="room-tabs" class="tabbed">
     <section id="lobby" data-tab="Start" data-name="start">
       <h2 class="small">In the room</h2>
@@ -155,6 +155,9 @@
             <p id="chat-ais" class="hint"></p>
             <button id="notes-toggle" type="button" class="plain" aria-controls="notes" hidden>Voice notes 0</button>
             <span id="notes-unseen" class="sr" role="status"></span>
+            <button id="save-copy" type="button" class="plain" hidden>Save a copy</button>
+            <span id="save-pitch" class="hint" hidden><a href="https://archerionlabs.com/nasc/rooms?r=rooms-page">NASC keeps this for you.</a></span>
+            <span id="save-status" class="sr" role="status"></span>
           </div>
           <div id="chat-ignore-note" class="notice" hidden>
             <span id="chat-ignore-text"></span>
@@ -246,7 +249,7 @@
 </section>
 
 <footer>
-  <p>NASC Rooms is free software under the AGPL-3.0: <a id="source" href="https://github.com/archerionlabs/nasc-rooms">get the source code</a>. No account needed. <span id="nasc-pitch" hidden>Love NASC Rooms? <a href="https://archerionlabs.com/nasc?r=rooms-page">NASC, the full product</a>, has a deeper version of rooms. </span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
+  <p>NASC Rooms is free software under the AGPL-3.0: <a id="source" href="https://github.com/archerionlabs/nasc-rooms">get the source code</a>. No account needed. <span id="nasc-pitch" hidden>Love NASC Rooms? <a href="https://archerionlabs.com/nasc/rooms?r=rooms-page">NASC, the full product</a>, has a deeper version of rooms. </span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
   <p>Something not working? <a href="https://github.com/archerionlabs/nasc-rooms/issues/new/choose">Open an issue on GitHub</a><span id="report-mail" hidden> or <a id="mail-us" href="mailto:hello@archerionlabs.com">email hello@archerionlabs.com</a></span>.</p>
 </footer>
 <script src="/room.js" defer></script>

@@ -228,8 +228,8 @@ const MODES = {
 };
 // What the room shares, said once its state is known: until then the page's line claims neither, and the email
 // button waits. In a post room a post wakes as a person's message does, so everyone and people wake alike.
-const AUTO_SHARED = 'Everyone with the code sees what is typed in a joined chat and each AI answer. Join only with people you would show that work to. Do not paste secrets.';
-const POST_SHARED ='Post room: nothing typed in a chat, and no AI answer, reaches this room by itself. Each AI is told to post here only when its own person asks, and everyone with the code sees each post. Join only with people you would show that work to. Do not paste secrets.';
+const AUTO_SHARED = 'Everyone with the code sees what is typed in a joined chat and each AI answer. Anyone here can save a copy. Join only with people you would show that work to. Do not paste secrets.';
+const POST_SHARED ='Post room: nothing typed in a chat, and no AI answer, reaches this room by itself. Each AI is told to post here only when its own person asks, and everyone with the code sees each post. Anyone here can save a copy. Join only with people you would show that work to. Do not paste secrets.';
 const POST_WAKE = "Each post, and each message typed on this page, wakes every other AI in the room. Each wake is a paid turn on that person's AI.";
 // Only an everyone room wakes the others when a chat joins, in either sharing mode.
 const JOIN_WAKE = ' A chat that joins wakes the other AIs too.';
@@ -347,7 +347,37 @@ function syncMessageSides() {
   for (const li of $('log').children) applyMessageSide(li, myName);
 }
 
+const roomMessages = [];
+function formatTranscript(roomCode, messages, notes) {
+  const lines = [`# NASC Room ${roomCode}`, '', `Saved ${new Date().toISOString()}`, ''];
+  if (messages.length) {
+    lines.push('## Conversation', '');
+    for (const m of messages) {
+      const role = m.role === 'ai' ? 'AI' : m.role === 'notice' ? 'notice' : m.via === 'page' ? 'person, on the page' : 'person';
+      const when = m.at ? new Date(m.at).toISOString() : '';
+      lines.push(`### ${m.from} (${role})${when ? ` [${when}]` : ''}`, '', String(m.text ?? ''), '');
+    }
+  }
+  if (notes.length) {
+    lines.push('## Voice notes', '');
+    for (const n of notes) {
+      const when = n.at ? new Date(n.at).toISOString() : '';
+      const voiceTag = n.voice ? `, voice ${n.voice}` : '';
+      lines.push(`### Note ${n.n}: ${n.from}${voiceTag}${when ? ` [${when}]` : ''}`, '', String(n.text ?? ''), '');
+    }
+  }
+  return lines.join('\n').trimEnd() + '\n';
+}
+function updateSaveCopy() {
+  const btn = $('save-copy');
+  if (!btn) return;
+  const has = roomMessages.length > 0 || noteItems.size > 0;
+  btn.hidden = !has;
+  $('save-pitch').hidden = !has || !HOSTED;
+}
+
 function addMessage(m) {
+  roomMessages.push(m);
   const li = document.createElement('li');
   if (m.role === 'ai' || m.role === 'notice') li.className = m.role === 'ai' ? 'ai' : 'note';
   li.dataset.from = m.from;
@@ -367,6 +397,7 @@ function addMessage(m) {
   body.textContent = m.text;
   li.append(who, body);
   $('log').append(li); // follow() keeps it in view if the person is at the end
+  updateSaveCopy();
 }
 
 let locked = false;
@@ -578,6 +609,22 @@ async function room() {
   $('room-link').textContent = location.origin + location.pathname;
   if (token) $('invite-how').textContent = 'To invite someone, send them this page. This server needs its access token, which the link and the invitation leave out: give it to them another way.';
   $('copy-link').addEventListener('click', () => copy($('room-link'), 'link'));
+  let saveStatusTimer = 0;
+  $('save-copy').addEventListener('click', () => {
+    const notes = [...noteItems.values()].map((x) => x.note).sort((a, b) => a.n - b.n);
+    if (!roomMessages.length && !notes.length) return;
+    const text = formatTranscript(code, roomMessages, notes);
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown; charset=utf-8' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: `nasc-room-${code}.md` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    clearTimeout(saveStatusTimer);
+    $('save-status').textContent = '';
+    requestAnimationFrame(() => ($('save-status').textContent = 'Saved a copy to your computer.'));
+    saveStatusTimer = setTimeout(() => ($('save-status').textContent = ''), 6000);
+  });
   // An invitation by email: the same lines nasc-rooms invite prints (src/cli.js), with no key in them. The
   // browser hands them to the person's own email app, and nothing is sent from here.
   if (['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) {
@@ -1309,6 +1356,7 @@ function drawNotes() {
   $('notes-hint').hidden = !showNotes;
   $('notes-none').hidden = !showNotes || notesSeen > 0;
   updateNotesSend();
+  if (typeof updateSaveCopy === 'function') updateSaveCopy();
 }
 // ---- End of voice ------------------------------------------------------------------------------------------------
 

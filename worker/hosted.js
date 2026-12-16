@@ -45,7 +45,7 @@ export const FREE = {
   limits: { requestsPerMinute: 60, overMs: 10 * MINUTE },
   start: () => {
     const t = Date.now();
-    return { endsAt: t + 60 * MINUTE, warnAt: t + 50 * MINUTE, warn: 'A free room lasts an hour.', ended: 'A free room lasts an hour. If you love NASC Rooms, NASC, the full product, has a deeper version of rooms: https://archerionlabs.com/nasc?r=rooms-ended' };
+    return { endsAt: t + 60 * MINUTE, warnAt: t + 50 * MINUTE, warn: 'A free room lasts an hour.', ended: 'A free room lasts an hour. If you love NASC Rooms, NASC, the full product, has a deeper version of rooms: https://archerionlabs.com/nasc/rooms?r=rooms-ended' };
   },
 };
 
@@ -139,7 +139,7 @@ export function createWorker(policy) {
 
   async function start(env, { req, ip, body, wake, share, voice, transcribe }) {
     const { refused, day } = await env.STARTS.getByName('starts').take(starterOf(ip), Number(env.DAILY_ROOMS) || 0, [`share:${share}`, `wake:${wake}`], whoOf(req)); // an IPv6 /48 as one
-    if (refused === 'day') throw new RoomError('full', "Today's free rooms have all been started. Try again later today or tomorrow. You can start a room on your own computer instead: nasc-rooms start --local.");
+    if (refused === 'day') throw new RoomError('full', "Today's free rooms have all been started. Try again later today or tomorrow. You can start a room on your own computer instead: nasc-rooms start --local, or use NASC: https://archerionlabs.com/nasc/rooms?r=rooms-page");
     if (refused === 'busy') throw new RoomError('slow_down', `Free rooms are in demand today, so each address may start ${FREE.busyStartsPerHour} an hour for now. Try again within the hour.`);
     if (refused === 'hour') throw new RoomError('slow_down', 'Too many new rooms from this address. Try again in an hour.');
     if (refused === 'mine') throw new RoomError('slow_down', `This address has started ${FREE.startsPerDay} rooms in the last day. Try again later.`);

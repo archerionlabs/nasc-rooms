@@ -2247,7 +2247,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   const order = ['<h2 class="small">In the room</h2>', 'id="chats"', 'id="watching"', 'id="mode"', '<section id="you"', '<div id="connect">', '<h2 class="small">Start your AI</h2>', '<p>Start your AI coding tool, such as Claude Code or Codex, in this room, so its chat can read the room and post in it.</p>', 'id="click-join"', 'A chat woken by the room shows its person what was said', '<details id="terminal"', '<div id="invite">', '<h2 class="small">Invite</h2>', 'id="room-link"', 'id="copy-link"', 'id="mail-link"'].map((s) => lobby.indexOf(s));
   assert.ok(order.every((i, n) => i > (n ? order[n - 1] : -1)), order.join(' '));
   const chat = part('chat');
-  assert.deepEqual([...chat.matchAll(/ id="([a-z-]+)"/g)].map((m) => m[1]), ['chat', 'log-title', 'log', 'log-new', 'voice-line', 'voice-why', 'chat-ais', 'notes-toggle', 'notes-unseen', 'chat-ignore-note', 'chat-ignore-text', 'chat-ignore-allow', 'say', 'text', 'split', 'notes', 'notes-title', 'chat-voice', 'chat-voice-people', 'chat-voice-join', 'chat-voice-mute', 'chat-voice-talk', 'chat-voice-leave', 'notes-head', 'notes-me', 'notes-me-text', 'notes-me-on', 'notes-me-off', 'notes-me-what', 'notes-used', 'notes-send', 'notes-send-btn', 'notes-select-all', 'notes-clear', 'notes-send-status', 'notes-hint', 'notes-none', 'notes-copied', 'notes-list', 'notes-new']);
+  assert.deepEqual([...chat.matchAll(/ id="([a-z-]+)"/g)].map((m) => m[1]), ['chat', 'log-title', 'log', 'log-new', 'voice-line', 'voice-why', 'chat-ais', 'notes-toggle', 'notes-unseen', 'save-copy', 'save-pitch', 'save-status', 'chat-ignore-note', 'chat-ignore-text', 'chat-ignore-allow', 'say', 'text', 'split', 'notes', 'notes-title', 'chat-voice', 'chat-voice-people', 'chat-voice-join', 'chat-voice-mute', 'chat-voice-talk', 'chat-voice-leave', 'notes-head', 'notes-me', 'notes-me-text', 'notes-me-on', 'notes-me-off', 'notes-me-what', 'notes-used', 'notes-send', 'notes-send-btn', 'notes-select-all', 'notes-clear', 'notes-send-status', 'notes-hint', 'notes-none', 'notes-copied', 'notes-list', 'notes-new']);
   assert.ok(chat.includes('<div class="beside">\n        <div class="conversation">') && chat.includes('<section id="notes" aria-labelledby="notes-title" tabindex="0" hidden>\n          <h2 class="small" id="notes-title">Voice notes</h2>') && chat.includes('<p id="notes-copied" class="hint" role="status"></p>'));
   // The conversation and the notes scroll on their own, so each can take the focus for the keys; New messages and New
   // voice notes are said politely as they show; the toggle names itself and the notes it shows, and says if it is pressed.
@@ -2261,7 +2261,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   // audio goes, who reads the text, and that the answer holds for later rooms.
   assert.ok(chat.includes('<div id="chat-voice" class="chat-voice" hidden>') && chat.includes('<div id="notes-head" class="notes-head">\n            <div id="notes-me" class="notes-me" hidden>\n              <p class="row"><span id="notes-me-text"></span> <button id="notes-me-on" type="button" aria-describedby="notes-me-what">Yes</button> <button id="notes-me-off" type="button" class="plain" aria-describedby="notes-me-what">No</button></p>\n              <p id="notes-me-what" class="hint">With it on, your audio goes to this server and a Cloudflare speech model, anyone with the room code can read the text, and this browser keeps your answer for later rooms.</p>'));
   // On Chat the long warning gives way to one line, after it and outside the tabs.
-  assert.ok(html.includes('Do not paste secrets.</p>\n  <p id="shared-short" class="shared-short">Everyone with the code sees this room. Do not paste secrets.</p>'));
+  assert.ok(html.includes('Do not paste secrets.</p>\n  <p id="shared-short" class="shared-short">Everyone with the code sees this room and can save a copy. Do not paste secrets.</p>'));
   // Each place with Copy buttons has its own copy line, as its direct child, and copy() writes to the nearest one.
   for (const [open, close] of [['<details id="terminal"', '</details>'], ['<div id="invite">', '\n      </div>'], ['<details class="bring">', '</details>']]) {
     const box = html.slice(html.indexOf(open), html.indexOf(close, html.indexOf(open)));
@@ -2436,4 +2436,26 @@ test('ending a room while not in voice still hides chat-voice and voice-why, and
   assert.equal(p.doc.activeElement, p.$('chat-voice-join'));
   p.end();
   assert.deepEqual([p.$('chat-voice').hidden, p.$('voice-why').hidden], [true, true]);
+});
+
+test('Save a copy formats room messages and voice notes cleanly into local Markdown and keeps the NASC line hosted-only', () => {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../public/room.js', import.meta.url), 'utf8');
+  const formatTranscript = new Function(`${/\nfunction formatTranscript\([\s\S]+?\n\}\n/.exec(page)[0]}\nreturn formatTranscript;`)();
+  const md = formatTranscript(
+    'ABCD2345EFGH',
+    [
+      { from: 'RJ', role: 'person', via: 'page', at: 1700000000000, text: 'hello room' },
+      { from: "RJ's Claude Code", role: 'ai', at: 1700000005000, text: 'live in the room' },
+      { from: 'NASC Rooms', role: 'notice', at: 1700000010000, text: '"Alex" joined.' },
+    ],
+    [{ n: 1, from: 'RJ', voice: 1, at: 1700000015000, text: 'voice note body' }],
+  );
+  assert.ok(md.startsWith('# NASC Room ABCD2345EFGH\n'));
+  assert.ok(md.includes('## Conversation\n\n### RJ (person, on the page) [2023-11-14T22:13:20.000Z]\n\nhello room'));
+  assert.ok(md.includes("### RJ's Claude Code (AI) [2023-11-14T22:13:25.000Z]\n\nlive in the room"));
+  assert.ok(md.includes('## Voice notes\n\n### Note 1: RJ, voice 1 [2023-11-14T22:13:35.000Z]\n\nvoice note body'));
+  assert.ok(html.includes('<button id="save-copy" type="button" class="plain" hidden>Save a copy</button>'));
+  assert.ok(html.includes('<span id="save-pitch" class="hint" hidden><a href="https://archerionlabs.com/nasc/rooms?r=rooms-page">NASC keeps this for you.</a></span>'));
+  assert.ok(page.includes("$('save-pitch').hidden = !has || !HOSTED;"));
 });
