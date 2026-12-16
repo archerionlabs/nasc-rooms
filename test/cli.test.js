@@ -84,7 +84,7 @@ if (process.env.STANDIN_STDIN) {
   process.stdin.destroy();
   writeFileSync(name + '.stdin', typed);
 }
-if (process.env.STANDIN_EXIT) process.exit(1);
+if (process.env.STANDIN_EXIT) process.exit(0);
 // Two minutes at most, so a test that fails before it writes NAME.stop does not hold the whole run open.
 const end = Date.now() + 120_000;
 const tick = setInterval(() => (existsSync(name + '.stop') || Date.now() > end) && clearInterval(tick), 50);
@@ -2534,5 +2534,33 @@ test('a background desktop-app join runs without stdin, cleans up automatically 
     assert.deepEqual((await codexPage.api('/api/room')).body, { window: true, roomUrl: `${base}/r/${codexRoom.code}` });
     rooms.close(codexRoom.code, codexRoom.adminKey);
     await codexHidden.ended;
+  });
+});
+
+test('a crashed AI tool exits non-zero so open --plan keeps the terminal window open until Enter', async () => {
+  await withServer(async ({ base, rooms }) => {
+    const { code } = rooms.create('127.0.0.1');
+    const dir = mkdtempSync(join(tmpdir(), 'nasc-rooms-crash-dir-'));
+    const home = mkdtempSync(join(tmpdir(), 'nasc-rooms-crash-home-'));
+    const bin = mkdtempSync(join(tmpdir(), 'nasc-rooms-crash-bin-'));
+    const stub = process.platform === 'win32' ? join(bin, 'codex.cmd') : join(bin, 'codex');
+    writeFileSync(
+      stub,
+      process.platform === 'win32'
+        ? '@echo off\r\nif "%~1"=="--version" (echo codex-cli 0.175.0 & exit /b 0)\r\necho boom from codex 1>&2\r\nexit /b 7\r\n'
+        : '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli 0.175.0"; exit 0; fi\necho "boom from codex" >&2\nexit 7\n',
+      { mode: 0o755 },
+    );
+    const launchDir = join(home, 'launch');
+    mkdirSync(launchDir, { recursive: true });
+    const planFile = join(launchDir, 'plan-0123456789abcdef.json');
+    writeFileSync(planFile, JSON.stringify({ folder: dir, args: ['join', code, '--server', base, '--tool', 'codex', '--name', 'CrashTest'], fromLink: true }));
+    const child = guided([], { home, dir, args: ['open', '--plan', planFile], env: { [pathKey]: `${bin}${delimiter}${process.env[pathKey]}` } });
+    await until(() => child.output().includes('Press Enter to close this window: '), 15_000);
+    assert.ok(child.output().includes('boom from codex') && child.output().includes('codex exited with code 7.'), child.output());
+    assert.equal(child.child.exitCode, null, child.output());
+    child.child.stdin.write('\n');
+    const done = await child;
+    assert.equal(done.status, 7, done.out);
   });
 });

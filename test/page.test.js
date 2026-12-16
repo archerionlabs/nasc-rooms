@@ -362,7 +362,7 @@ test('started with no terminal, open shows its page and says so there, and ends 
   // the held request, and what an installer did, shown as text.
   const html = readFileSync(new URL('../src/page/open.html', import.meta.url), 'utf8');
   const script = readFileSync(new URL('../src/page/open.js', import.meta.url), 'utf8');
-  assert.ok(html.includes('<p id="running" class="hint">NASC Rooms runs on this computer while this page is open, and stops when you close it. <button id="stop" type="button" class="plain cancel">Stop NASC Rooms</button></p>'));
+  assert.ok(html.includes('<p id="running" class="notice"><span><b>Do not close this tab yet.</b> NASC Rooms runs on this computer while this page is open, and closing it stops NASC Rooms before your join starts.</span> <button id="stop" type="button" class="plain cancel">Stop NASC Rooms</button></p>'));
   assert.ok(script.includes("for (const b of all('#ignore, .cancel'))") && script.includes("fetch('/api/alive', { headers: { 'X-Nasc-Rooms-Page': key } })"));
   assert.ok(script.includes("choices.installed.map((line) => Object.assign(document.createElement('li'), { textContent: line }))"));
 });

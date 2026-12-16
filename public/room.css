@@ -107,9 +107,18 @@ button.plain:hover { background: var(--paper); border-color: var(--ink); }
 .copy { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: stretch; }
 .copy code { flex: 1 1 14rem; font: 0.85rem/1.5 var(--mono); background: var(--paper); border: 1px solid var(--line); border-radius: 0.6rem; padding: 0.6rem 0.75rem; overflow-wrap: anywhere; user-select: all; }
 .hint { color: var(--soft); font-size: 0.9rem; min-height: 1.35rem; }
-.log { list-style: none; margin: 0; padding: 0; min-height: 6rem; }
+.log { list-style: none; margin: 0; padding: 0; min-height: 6rem; display: flex; flex-direction: column; }
 .log li { border: 1px solid var(--line); border-radius: 0.75rem; background: var(--panel); margin: 0 0 0.6rem; padding: 0.6rem 0.9rem 0.7rem; }
-.log li.note { border-color: transparent; background: transparent; padding-top: 0.15rem; padding-bottom: 0.15rem; color: var(--soft); font-size: 0.9rem; }
+.log li.mine { align-self: flex-start; width: fit-content; max-width: min(46rem, 84%); border-left: 3px solid var(--signal); }
+.log li.mine.ai { border-left-color: var(--band); }
+.log li.other { align-self: flex-end; width: fit-content; max-width: min(46rem, 84%); border-right: 3px solid var(--signal); }
+.log li.other.ai { border-right-color: var(--band); }
+.log li.other .who { text-align: right; }
+.log li.note { align-self: stretch; border-color: transparent; background: transparent; padding-top: 0.15rem; padding-bottom: 0.15rem; color: var(--soft); font-size: 0.9rem; }
+.log.notes li { align-self: stretch; width: auto; max-width: none; }
+@media (max-width: 30rem) {
+  .log li.mine, .log li.other { max-width: 92%; }
+}
 /* Who wrote it shows by colour and by shape: a dot for a person, a square for an AI. */
 .who { font: 650 0.85rem/1.4 var(--sans); color: var(--signal); }
 .who::before { content: ''; display: inline-block; width: 0.55rem; height: 0.55rem; margin-right: 0.45rem; border-radius: 50%; background: currentColor; }
@@ -125,12 +134,24 @@ button.plain:hover { background: var(--paper); border-color: var(--ink); }
 .conversation { grid-area: conv; position: relative; min-width: 0; min-height: 0; }
 .compose { grid-area: compose; min-width: 0; }
 #notes { min-width: 0; min-height: 0; position: relative; }
+.split { position: relative; cursor: col-resize; touch-action: none; border-radius: 0.25rem; }
+.split::before { content: ''; position: absolute; inset: 0.5rem calc(50% - 1px); background: var(--line); border-radius: 999px; transition: background-color 120ms ease; }
+.split:hover::before, .split:focus-visible::before, .beside.resizing .split::before { background: var(--band); inset: 0.25rem calc(50% - 1.5px); }
+.beside.resizing { user-select: none; cursor: col-resize; }
 @media (min-width: 43rem) {
-  .beside:has(> #notes:not([hidden])) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-areas: "conv notes" "compose notes"; }
+  .beside:has(> #notes:not([hidden])) {
+    grid-template-columns: minmax(18rem, 1fr) 1.5rem clamp(15rem, var(--notes-w, 32%), min(55%, calc(100% - 19.5rem)));
+    grid-template-areas: "conv split notes" "compose split notes";
+    column-gap: 0;
+  }
+  .beside > #split { grid-area: split; }
   .beside > #notes { grid-area: notes; }
   #notes-toggle { display: none; } /* both show */
 }
-@media (min-width: 64rem) { .beside:has(> #notes:not([hidden])) { width: min(72rem, 100vw - 2.5rem); margin-left: calc((100% - min(72rem, 100vw - 2.5rem)) / 2); } }
+.chat-voice { margin: 0 0 0.65rem; padding-bottom: 0.65rem; border-bottom: 1px solid var(--line); }
+.chat-voice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; margin-top: 0.5rem; }
+.chat-voice-actions button { min-height: 2.35rem; padding: 0 0.8rem; font-size: 0.88rem; }
+.chat-voice-actions .talk { width: auto; min-height: 2.35rem; font-size: 0.88rem; }
 /* Over the box: what voice last said, the line about the AI chats, and on a narrow screen the button that swaps in the
    voice notes. */
 .voice-line { margin: 0.2rem 0 0; color: var(--soft); font-size: 0.9rem; }
@@ -152,6 +173,7 @@ button.plain:hover { background: var(--paper); border-color: var(--ink); }
 .shared-short { display: none; margin: 0.3rem 0 0; color: var(--soft); font-size: 0.9rem; }
 /* Chat (room.js marks the tab shown on <html>): the heading and the warning shrink to a line each, and the footer waits
    on Start, as the host's buttons do on a narrow screen. */
+html[data-tab="chat"] body { max-width: none; width: 100%; padding-inline: clamp(1rem, 2vw, 2rem); }
 html[data-tab="chat"] .tag.wide, html[data-tab="chat"] footer, html[data-tab="chat"] #shared { display: none; }
 html[data-tab="chat"] .shared-short { display: block; }
 html[data-tab="chat"] .bar h1 { font-size: 1.1rem; }
@@ -192,6 +214,7 @@ html[data-tab="chat"] #say .field.grow { flex: 1 1 auto; min-width: 0; }
 /* Narrow: one column, the conversation or, with Voice notes pressed, the notes, over the box. */
 @media not all and (min-width: 43rem) {
   html[data-tab="chat"] #admin { display: none; }
+  html[data-tab="chat"] #split { display: none; }
   html[data-tab="chat"] #notes { grid-area: conv; }
   html[data-tab="chat"] #chat:not(.notes-view) #notes, html[data-tab="chat"] #chat.notes-view .conversation { display: none; }
   /* With the notes shown, their own line says the state, so the voice line over the box steps out of sight, still said. */
@@ -245,7 +268,7 @@ html { scroll-padding-top: calc(var(--head, 4rem) + 0.75rem); }
 .you #name { max-width: 20rem; }
 .you h2.small { margin-top: 1.1rem; }
 .you .row { margin: 0.6rem 0 0; }
-#voice-join:disabled { opacity: 0.6; cursor: progress; } /* while the browser asks for the microphone */
+#voice-join:disabled, #chat-voice-join:disabled { opacity: 0.6; cursor: progress; } /* while the browser asks for the microphone */
 #ptt-hint { margin: 0.2rem 0 0 1.85rem; } /* under its box's words */
 /* Talk: a large target that holds while pressed, by mouse, touch or key, and selects no text and opens no menu. */
 .talk { width: 100%; min-height: 3.5rem; font-size: 1.05rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

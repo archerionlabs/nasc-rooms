@@ -13,6 +13,9 @@
 /* A narrower column, so a line of the consent text stays near 70 characters. */
 body { max-width: 38rem; padding: 1.5rem 1.5rem 4rem; }
 header { margin-bottom: 2.5rem; padding-bottom: 1rem; }
+#running { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0 0 1.5rem; font-size: 0.95rem; }
+#running > span { flex: 1 1 16rem; }
+#running #stop { margin-left: auto; min-height: 2.25rem; padding: 0 0.85rem; font-size: 0.9rem; }
 .tag { font-size: 0.9rem; text-wrap: pretty; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .step input:focus-visible { outline-offset: 1px; }

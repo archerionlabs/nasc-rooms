@@ -92,7 +92,10 @@ export let stopTool = () => {};
 export function run(bin, args, cwd, closing) {
   const close = () => Promise.resolve().then(closing).catch(() => {});
   const full = onPath(bin); // by its full path, never one inside the project folder
-  if (!full) return Promise.resolve(console.error(`Could not start ${bin}: it is not on PATH, outside this folder.`)).then(close);
+  if (!full) {
+    process.exitCode = 1;
+    return Promise.resolve(console.error(`Could not start ${bin}: it is not on PATH, outside this folder.`)).then(close);
+  }
   const child =
     process.platform === 'win32'
       ? spawn(`"${full}" ${args.map((a) => `"${a}"`).join(' ')}`, { stdio: 'inherit', shell: true, cwd })
@@ -108,8 +111,22 @@ export function run(bin, args, cwd, closing) {
       close().finally(() => process.exit(1));
     });
   return new Promise((done) => {
-    child.on('error', (e) => done(console.error(`Could not start ${bin}: ${e.message}`)));
-    child.on('exit', done);
+    child.on('error', (e) => {
+      process.exitCode = 1;
+      console.error(`Could not start ${bin}: ${e.message}`);
+      done();
+    });
+    child.on('exit', (code, signal) => {
+      // Preserve non-zero crashes (ignoring normal Ctrl+C exits: SIGINT, 130, Windows 0xC000013A) so open --plan pauses for Enter instead of closing unread.
+      if (code && code !== 130 && code !== 3221225786) {
+        process.exitCode = code;
+        console.error(`\n${bin} exited with code ${code}.`);
+      } else if (signal && signal !== 'SIGINT') {
+        process.exitCode = 1;
+        console.error(`\n${bin} stopped by signal ${signal}.`);
+      }
+      done();
+    });
   }).then(close);
 }
 

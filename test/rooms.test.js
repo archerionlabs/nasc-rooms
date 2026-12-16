@@ -1132,7 +1132,7 @@ function voicePage({ granted = false, permissions = true, locked = false, admin 
   };
   doc.createElement = (tag) => element(undefined, tag);
   const els = new Map();
-  const tags = { name: 'input', 'voice-ptt': 'input', 'voice-transcribe': 'input', 'voice-join': 'button', 'voice-mute': 'button', 'voice-leave': 'button', 'voice-talk': 'button', 'tab-chat': 'button', 'notes-yes': 'button', 'notes-no': 'button' };
+  const tags = { name: 'input', 'voice-ptt': 'input', 'voice-transcribe': 'input', 'voice-join': 'button', 'voice-mute': 'button', 'voice-leave': 'button', 'voice-talk': 'button', 'chat-voice-join': 'button', 'chat-voice-mute': 'button', 'chat-voice-leave': 'button', 'chat-voice-talk': 'button', 'tab-chat': 'button', 'notes-yes': 'button', 'notes-no': 'button' };
   const $ = (id) => els.get(id) ?? (els.set(id, element(id, tags[id])), els.get(id));
   $('name').value = name;
   const track = { enabled: true, stopped: false, stop: () => (track.stopped = true) };
@@ -1179,7 +1179,7 @@ function voicePage({ granted = false, permissions = true, locked = false, admin 
   const store = (map) => (map === 'blocked' ? { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); }, removeItem: () => { throw new Error('blocked'); } } : { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) });
   const window = { MediaRecorder, AudioContext, RTCPeerConnection: class {} };
   const made = new Function('$', 'document', 'navigator', 'window', 'isSecureContext', 'addEventListener', 'fetch', 'localStorage', 'sessionStorage', 'MediaRecorder', 'AudioContext', 'RTCPeerConnection', 'Blob', 'FileReader', 'setInterval', 'clearInterval', 'Date', 'HOSTED', 'call', 'api', 'code', 'admin', 'locked', 'over', 'clock', 'tabsNow', 'performance',
-    `${keepSource}\n${/\nconst remember = .+;\n/.exec(page)[0]}\n${block}\nreturn { voice, notes, showVoice, voiceHello };`)(
+    `${keepSource}\n${/\nconst remember = .+;\n/.exec(page)[0]}\n${block}\nreturn { voice, notes, showVoice, voiceHello, end: () => { over = true; voiceEnded(); } };`)(
     $, doc, navigator, window, true, on('window'), async () => {}, store(local), store(session), MediaRecorder, AudioContext, window.RTCPeerConnection, Blob, FileReader,
     (fn) => ((timer = fn), 1), () => (timer = null), { now: () => opt.now }, false, call, (p) => p, code, admin, locked, false, () => '', tabsStub, { now: () => opt.ms });
   return {
@@ -1774,7 +1774,7 @@ test('the question\'s line says where to answer: on Start and at the top of the 
   const ask = (window) => new Function('window', `${line}\nreturn ask();`)(window);
   const wide = 'Voice notes are on in this room: answer Transcribe my voice in rooms, Yes or No, under your voice controls on Start or at the top of the voice notes on Chat';
   assert.equal(ask({ matchMedia: (q) => ({ matches: q === '(min-width: 43rem)' }) }), `${wide}.`);
-  assert.equal(ask({ matchMedia: () => ({ matches: false }) }), `${wide}, behind its Voice notes button.`);
+  assert.equal(ask({ matchMedia: () => ({ matches: false }) }), `${wide}, behind its Voice & notes button.`);
   assert.equal(ask({}), `${wide}.`);
   assert.ok(readFileSync(new URL('../public/room.css', import.meta.url), 'utf8').includes('@media (min-width: 43rem) {\n  .beside:has')); // the same line as the layout's
 });
@@ -1852,7 +1852,7 @@ test('the name and the voice controls and settings are in Start, under who is in
   assert.ok(head.includes('<a class="mark" href="/">NASC Rooms</a>\n  <div id="top-voice" class="top-voice" hidden>\n    <button id="voice-mute" type="button" class="plain">Mute</button>\n    <button id="voice-talk" type="button" class="talk" aria-pressed="false" hidden>Hold to talk</button>'));
   assert.deepEqual([html.split('id="voice-mute"').length, html.split('id="voice-talk"').length], [2, 2]);
   assert.ok(page.includes("  $('top-voice').hidden = !voice.joined; // in the header, while this page is in voice\n  $('voice-talk').hidden = !voice.ptt;\n  $('voice-mute').hidden = voice.ptt;"));
-  assert.ok(page.includes("  const focused = [$('voice-in'), $('top-voice')].some((part) => part.contains(document.activeElement));"));
+  assert.ok(page.includes("  const focused = [$('voice-in'), $('top-voice'), $('chat-voice')].some((part) => part.contains(document.activeElement));"));
   // The host's switches stay in the bar.
   for (const id of ['voice-switch', 'notes-switch', 'lock', 'close']) assert.ok(!you.includes(`id="${id}"`) && html.slice(html.indexOf('<div id="admin"'), html.indexOf('<div id="room-tabs"')).includes(`id="${id}"`), id);
   // The message box stays under the conversation, without the name, and the form checks the name before it sends.
@@ -2232,7 +2232,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   assert.ok(page.includes("new ResizeObserver(() => $('notes').style.setProperty('--notes-head', `${$('notes-head').offsetHeight}px`)).observe($('notes-head'));"));
   // The markup has no tab, tablist or tabpanel: the script makes them, so without it every section shows, Download too.
   assert.doesNotMatch(html, /role="tab|aria-selected/);
-  assert.deepEqual(html.match(/aria-controls="[a-z-]+"/g), ['aria-controls="notes"']); // the Voice notes button's, not a tab's
+  assert.deepEqual(html.match(/aria-controls="[a-z-]+"/g), ['aria-controls="notes"', 'aria-controls="notes"']); // the Voice notes toggle and the resizable splitter
   // What stays in view on every tab: the heading and host switches, the sharing notice and the banners above the tabs,
   // and the errors under them. The mode, the name and voice are in Start.
   const at = ['<div class="bar">', '<p id="shared"', '<p id="quiet"', '<p id="ending"', '<p id="ended"', '<p id="nasc-ended"', '<div id="room-tabs"', '<p id="room-error"'].map((s) => html.indexOf(s));
@@ -2246,7 +2246,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   const order = ['<h2 class="small">In the room</h2>', 'id="chats"', 'id="watching"', 'id="mode"', '<section id="you"', '<div id="connect">', '<h2 class="small">Start your AI</h2>', '<p>Start your AI coding tool, such as Claude Code or Codex, in this room, so its chat can read the room and post in it.</p>', 'id="click-join"', 'A chat woken by the room shows its person what was said', '<details id="terminal"', '<div id="invite">', '<h2 class="small">Invite</h2>', 'id="room-link"', 'id="copy-link"', 'id="mail-link"'].map((s) => lobby.indexOf(s));
   assert.ok(order.every((i, n) => i > (n ? order[n - 1] : -1)), order.join(' '));
   const chat = part('chat');
-  assert.deepEqual([...chat.matchAll(/ id="([a-z-]+)"/g)].map((m) => m[1]), ['chat', 'log-title', 'log', 'log-new', 'voice-line', 'voice-why', 'chat-ais', 'notes-toggle', 'notes-unseen', 'chat-ignore-note', 'chat-ignore-text', 'chat-ignore-allow', 'say', 'text', 'notes', 'notes-title', 'notes-head', 'notes-me', 'notes-me-text', 'notes-me-on', 'notes-me-off', 'notes-me-what', 'notes-used', 'notes-send', 'notes-send-btn', 'notes-select-all', 'notes-clear', 'notes-send-status', 'notes-none', 'notes-copied', 'notes-list', 'notes-new']);
+  assert.deepEqual([...chat.matchAll(/ id="([a-z-]+)"/g)].map((m) => m[1]), ['chat', 'log-title', 'log', 'log-new', 'voice-line', 'voice-why', 'chat-ais', 'notes-toggle', 'notes-unseen', 'chat-ignore-note', 'chat-ignore-text', 'chat-ignore-allow', 'say', 'text', 'split', 'notes', 'notes-title', 'chat-voice', 'chat-voice-people', 'chat-voice-join', 'chat-voice-mute', 'chat-voice-talk', 'chat-voice-leave', 'notes-head', 'notes-me', 'notes-me-text', 'notes-me-on', 'notes-me-off', 'notes-me-what', 'notes-used', 'notes-send', 'notes-send-btn', 'notes-select-all', 'notes-clear', 'notes-send-status', 'notes-hint', 'notes-none', 'notes-copied', 'notes-list', 'notes-new']);
   assert.ok(chat.includes('<div class="beside">\n        <div class="conversation">') && chat.includes('<section id="notes" aria-labelledby="notes-title" tabindex="0" hidden>\n          <h2 class="small" id="notes-title">Voice notes</h2>') && chat.includes('<p id="notes-copied" class="hint" role="status"></p>'));
   // The conversation and the notes scroll on their own, so each can take the focus for the keys; New messages and New
   // voice notes are said politely as they show; the toggle names itself and the notes it shows, and says if it is pressed.
@@ -2258,7 +2258,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   assert.ok(chat.includes('<p class="voice-line"><span id="voice-line" role="status"></span> <a id="voice-why" href="#voice-notice" hidden>What voice shares</a></p>'));
   // On Chat the question and the switch come with the notice's essential sentence, which the buttons point at: where the
   // audio goes, who reads the text, and that the answer holds for later rooms.
-  assert.ok(chat.includes('<div id="notes-head" class="notes-head">\n            <div id="notes-me" class="notes-me" hidden>\n              <p class="row"><span id="notes-me-text"></span> <button id="notes-me-on" type="button" aria-describedby="notes-me-what">Yes</button> <button id="notes-me-off" type="button" class="plain" aria-describedby="notes-me-what">No</button></p>\n              <p id="notes-me-what" class="hint">With it on, your audio goes to this server and a Cloudflare speech model, anyone with the room code can read the text, and this browser keeps your answer for later rooms.</p>'));
+  assert.ok(chat.includes('<div id="chat-voice" class="chat-voice" hidden>') && chat.includes('<div id="notes-head" class="notes-head">\n            <div id="notes-me" class="notes-me" hidden>\n              <p class="row"><span id="notes-me-text"></span> <button id="notes-me-on" type="button" aria-describedby="notes-me-what">Yes</button> <button id="notes-me-off" type="button" class="plain" aria-describedby="notes-me-what">No</button></p>\n              <p id="notes-me-what" class="hint">With it on, your audio goes to this server and a Cloudflare speech model, anyone with the room code can read the text, and this browser keeps your answer for later rooms.</p>'));
   // On Chat the long warning gives way to one line, after it and outside the tabs.
   assert.ok(html.includes('Do not paste secrets.</p>\n  <p id="shared-short" class="shared-short">Everyone with the code sees this room. Do not paste secrets.</p>'));
   // Each place with Copy buttons has its own copy line, as its direct child, and copy() writes to the nearest one.
@@ -2275,7 +2275,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   assert.ok(page.includes("addMessage(event.message), (seen = event.message.n), tabsNow.news('chat');") && page.includes("addNote(event.note), tabsNow.news('chat');"));
   assert.ok(page.includes("tabsNow.note('start', state.chats.length ? `${state.chats.length} AI` : '');"));
   assert.ok(page.includes("  $('say').hidden = $('lock').hidden = $('page-chat-switch').hidden = $('connect').hidden = $('invite').hidden = over;") && page.includes("  $('connect').hidden = $('invite').hidden = true;"));
-  assert.ok(page.includes("  $('notes').hidden = !notesSeen && !voice.allow;"));
+  assert.ok(page.includes("  $('notes').hidden = !showVoice && !showNotes;") && page.includes("  $('split').hidden = $('notes').hidden;"));
   assert.ok(page.includes(").then((said) => (($('notes-copied').textContent = said), setTimeout(() => ($('notes-copied').textContent = ''), 6000))));"));
   // Nothing about the tabs is stored.
   assert.doesNotMatch(page.slice(page.indexOf('let tabsNow;'), page.indexOf('// A link to #name on this page')), /Storage|keep\(/);
@@ -2285,9 +2285,9 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
   // Quiet text tabs, each still a 2.75rem button: the one shown bolder and underlined, not told by colour alone.
   assert.match(css, /\.tabs \[role="tab"\]\[aria-selected="true"\] \{ color: var\(--ink\); font-weight: 700; text-decoration: underline 2px;/);
   assert.match(css, /\.tabs \{ display: flex; flex-wrap: wrap;/);
-  // The notes the narrower column on a wide screen, under the conversation on a narrow one, with no scroll of their own.
+  // Full-width Chat with resizable voice/notes pane on the right on wide screens, and a single toggled column on narrow screens.
   assert.ok(css.includes('.beside { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "conv" "compose"; gap: 0.75rem 2rem; }'));
-  assert.ok(css.includes('  .beside:has(> #notes:not([hidden])) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-areas: "conv notes" "compose notes"; }'));
+  assert.ok(css.includes('  .beside:has(> #notes:not([hidden])) {\n    grid-template-columns: minmax(18rem, 1fr) 1.5rem clamp(15rem, var(--notes-w, 32%), min(55%, calc(100% - 19.5rem)));\n    grid-template-areas: "conv split notes" "compose split notes";'));
   // Chat as a messaging app: the page the height of the window in view and no more, the box at the bottom, the
   // conversation and the notes each scrolling, a short conversation at the bottom; narrow, the toggle swaps the two.
   for (const rule of [
@@ -2308,7 +2308,7 @@ test('the pages are laid out in tabs: Start a room and Join at home, Download un
     '  html[data-tab="chat"] #log { flex: 1; min-height: 7rem; overflow-y: auto; display: flex; flex-direction: column;',
     'html[data-tab="chat"] #log > :first-child { margin-top: auto; }',
     'html[data-tab="chat"] #notes { overflow-y: auto;',
-    '@media not all and (min-width: 43rem) {\n  html[data-tab="chat"] #admin { display: none; }\n  html[data-tab="chat"] #notes { grid-area: conv; }\n  html[data-tab="chat"] #chat:not(.notes-view) #notes, html[data-tab="chat"] #chat.notes-view .conversation { display: none; }',
+    '@media not all and (min-width: 43rem) {\n  html[data-tab="chat"] #admin { display: none; }\n  html[data-tab="chat"] #split { display: none; }\n  html[data-tab="chat"] #notes { grid-area: conv; }\n  html[data-tab="chat"] #chat:not(.notes-view) #notes, html[data-tab="chat"] #chat.notes-view .conversation { display: none; }',
   ]) assert.ok(css.includes(rule), rule);
   assert.ok(!page.includes('visualViewport') && !css.includes('--view')); // the window's own height: the browser brings the box into view over a keyboard
   assert.ok(page.includes("  follow($('log'), $('log'), $('log-new'));\n  follow($('notes'), $('notes-list'), $('notes-new'));"));
@@ -2396,4 +2396,43 @@ test('the host can block and re-allow browser chat for the room without overridi
   const page = readFileSync(new URL('../public/room.js', import.meta.url), 'utf8');
   assert.ok(html.includes('id="page-chat-switch"') && html.includes('id="chat-ignore-allow"'));
   assert.ok(page.includes("/page-chat`, { admin, on: roomIgnorePage }"));
+});
+
+test('chat messages align your messages and your own AI on the left and others on the right, and Chat exposes full-width resizable voice panel', () => {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../public/room.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../public/room.css', import.meta.url), 'utf8');
+  const isMine = new Function(`${/\nfunction isMine\([\s\S]+?\n\}\n/.exec(page)[0]}\nreturn isMine;`)();
+  assert.equal(isMine({ role: 'person', from: 'RJ' }, 'RJ'), true);
+  assert.equal(isMine({ role: 'person', from: 'rj (2)' }, 'RJ'), true);
+  assert.equal(isMine({ role: 'ai', from: "RJ's Claude Code" }, 'RJ'), true);
+  assert.equal(isMine({ role: 'ai', from: "RJ (2)'s Devin CLI" }, 'RJ'), true);
+  assert.equal(isMine({ role: 'ai', from: "RJ (2)'s Claude Code" }, 'RJ (2)'), true);
+  assert.equal(isMine({ role: 'ai', from: "Chris's Lab's Codex" }, "Chris's Lab"), true);
+  assert.equal(isMine({ role: 'ai', from: "Chris's Lab's Codex" }, 'Chris'), false);
+  assert.equal(isMine({ role: 'ai', from: 'Malformed AI' }, 'RJ'), false);
+  assert.equal(isMine({ role: 'person', from: 'Alex' }, 'RJ'), false);
+  assert.equal(isMine({ role: 'ai', from: "Alex's Codex" }, 'RJ'), false);
+  assert.equal(isMine({ role: 'ai', from: "RJ2's Codex" }, 'RJ'), false);
+  assert.equal(isMine({ role: 'notice', from: 'NASC Rooms' }, 'RJ'), false);
+  assert.equal(isMine({ role: 'person', from: 'RJ' }, ''), false);
+  assert.ok(html.includes('id="split" class="split" role="separator" aria-orientation="vertical"'));
+  assert.ok(html.includes('id="chat-voice"') && html.includes('id="chat-voice-people"') && html.includes('id="chat-voice-join"'));
+  assert.ok(css.includes('html[data-tab="chat"] body { max-width: none; width: 100%;'));
+  assert.ok(css.includes('.log li.mine { align-self: flex-start;') && css.includes('.log li.other { align-self: flex-end;'));
+  assert.ok(page.includes("if (ev.key === 'Enter' && !ev.shiftKey && !ev.altKey && !ev.isComposing && !ev.repeat)"));
+});
+
+test('ending a room while not in voice still hides chat-voice and voice-why, and joining from chat-voice focuses chat-voice controls', async () => {
+  const p = voicePage({ session: new Map([['nasc-rooms-left-voice-ABCD2345EFGH', '1']]) });
+  p.hello();
+  p.state({ ...ON, transcribe: true });
+  assert.deepEqual([p.$('chat-voice').hidden, p.$('voice-why').hidden], [false, false]);
+  p.fire('chat-voice-join:click');
+  await p.settle();
+  assert.equal(p.doc.activeElement, p.$('chat-voice-mute'));
+  p.fire('chat-voice-leave:click');
+  assert.equal(p.doc.activeElement, p.$('chat-voice-join'));
+  p.end();
+  assert.deepEqual([p.$('chat-voice').hidden, p.$('voice-why').hidden], [true, true]);
 });

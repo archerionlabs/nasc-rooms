@@ -321,9 +321,38 @@ function home() {
   });
 }
 
+// Align your own messages and your own AI on the left; other people and their AIs on the right.
+function isMine(m, myName) {
+  if (!myName || m.role === 'notice') return false;
+  const me = String(myName).trim().toLowerCase();
+  if (!me) return false;
+  const from = String(m.from ?? '').trim().toLowerCase();
+  if (m.role === 'ai') {
+    const cut = from.lastIndexOf("'s ");
+    if (cut < 0) return false;
+    const owner = from.slice(0, cut);
+    return owner === me || owner.replace(/\s*\(\d+\)$/, '') === me;
+  }
+  return from === me || from.replace(/\s*\(\d+\)$/, '') === me;
+}
+function applyMessageSide(li, myName) {
+  if (li.dataset.role === 'notice') return;
+  const hasName = Boolean(String(myName ?? '').trim());
+  const mine = hasName && isMine({ from: li.dataset.from, role: li.dataset.role }, myName);
+  li.classList.toggle('mine', mine);
+  li.classList.toggle('other', hasName && !mine);
+}
+function syncMessageSides() {
+  const myName = $('name').value.trim();
+  for (const li of $('log').children) applyMessageSide(li, myName);
+}
+
 function addMessage(m) {
   const li = document.createElement('li');
   if (m.role === 'ai' || m.role === 'notice') li.className = m.role === 'ai' ? 'ai' : 'note';
+  li.dataset.from = m.from;
+  li.dataset.role = m.role;
+  applyMessageSide(li, $('name').value.trim());
   const who = document.createElement('div');
   who.className = 'who';
   // A message typed on this page carries a name anyone can type, so it is marked as such.
@@ -445,12 +474,17 @@ async function room() {
   // Chat, as a messaging app: the conversation and the voice notes each keep their newest at the bottom in view.
   follow($('log'), $('log'), $('log-new'));
   follow($('notes'), $('notes-list'), $('notes-new'));
-  // On a narrow screen the voice notes take the conversation's place above the message box, and back. The button shows
-  // while the notes do and says where it goes: to the notes, with how many there are, or back to the chat, with how many
+  setupSplit();
+  // On a narrow screen the voice/notes pane takes the conversation's place above the message box, and back. The button shows
+  // while the pane does and says where it goes: to voice/notes, with how many notes there are, or back to the chat, with how many
   // messages came meanwhile, which a polite line also says. Hidden with the focus on it, it hands the focus to the chat.
   let unseen = 0;
   const notesShown = () => $('chat').classList.contains('notes-view');
-  const drawToggle = () => ($('notes-toggle').textContent = notesShown() ? `Back to chat${unseen ? `, ${unseen} new` : ''}` : `Voice notes ${$('notes-list').children.length}`);
+  const drawToggle = () => {
+    const count = $('notes-list').children.length;
+    const label = !over && voice.on ? (voice.allow || count ? `Voice & notes${count ? ` ${count}` : ''}` : 'Voice') : `Voice notes ${count}`;
+    $('notes-toggle').textContent = notesShown() ? `Back to chat${unseen ? `, ${unseen} new` : ''}` : label;
+  };
   const viewNotes = (on) => ($('chat').classList.toggle('notes-view', on), (unseen = 0), ($('notes-unseen').textContent = ''), drawToggle());
   $('notes-toggle').addEventListener('click', () => viewNotes(!notesShown()));
   new MutationObserver((changes) => {
@@ -469,6 +503,7 @@ async function room() {
   $('room-code').textContent = code;
   document.title = `Room ${code} · NASC Rooms`;
   $('name').value = remember();
+  $('name').addEventListener('input', syncMessageSides);
   const fail = (e) => ($('room-error').textContent = e.message);
   let seen = 0;
   try {
@@ -607,7 +642,10 @@ async function room() {
     }
   });
   $('text').addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) $('say').requestSubmit();
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.altKey && !ev.isComposing && !ev.repeat) {
+      ev.preventDefault();
+      $('say').requestSubmit();
+    }
   });
 
   if (admin) {
@@ -709,7 +747,9 @@ function showVoice(state) {
   else if (!voice.tried && !voice.joining && voice.key && !voice.mic && !left()) joinVoice(true);
   if (voice.joined && !wasAllowed && voice.allow && !notes.answer) voiceSay(ask());
   if (voice.joined && !wasAllowed && voice.allow && notes.answer === 'yes' && !notesOffHere() && !notes.want) wantNotes(true);
+  const voiceFocused = (over || !voice.on) && !voice.mic && [$('voice'), $('chat-voice'), $('voice-why')].some((part) => part.contains(document.activeElement));
   drawVoice();
+  if (voiceFocused) (!$('notes').hidden && $('notes').offsetParent ? $('notes') : document.querySelector('[role="tab"][aria-selected="true"]'))?.focus();
 }
 
 // A long notice shows whole the first time this browser shows it, then starts folded to its first sentence, the rest one
@@ -751,30 +791,46 @@ function drawVoice() {
   $('top-voice').hidden = !voice.joined; // in the header, while this page is in voice
   $('voice-talk').hidden = !voice.ptt;
   $('voice-mute').hidden = voice.ptt; // push to talk is muted but while held
+  // Compact voice controls in Chat's right pane while voice is on.
+  $('chat-voice').hidden = over || !voice.on;
+  $('chat-voice-join').hidden = voice.joined;
+  $('chat-voice-join').disabled = voice.joining;
+  $('chat-voice-mute').hidden = !voice.joined || voice.ptt;
+  $('chat-voice-talk').hidden = !voice.joined || !voice.ptt;
+  $('chat-voice-leave').hidden = !voice.joined;
   // The first time this browser shows them, so while the microphone question is up, the notices show whole.
   if (!over && voice.on && !voice.joined) unfold('voice-more');
   if (!over && voice.on && voice.allow) unfold('notes-more');
   const list = $('voice-people');
+  const chatList = $('chat-voice-people');
   list.replaceChildren();
+  chatList.replaceChildren();
   for (const [id, name] of voice.listed) {
     const c = voice.calls.get(id);
+    const label = (id === voice.me ? `${name} · you` : !voice.joined ? name : c?.failed ? `${name} · could not connect` : c?.up ? name : `${name} · connecting`) + (voice.numbers?.has(id) ? ` · voice ${voice.numbers.get(id)}` : '') + (voice.noting.has(id) ? ' (transcribing)' : '');
     const li = document.createElement('li');
-    li.textContent = (id === voice.me ? `${name} · you` : !voice.joined ? name : c?.failed ? `${name} · could not connect` : c?.up ? name : `${name} · connecting`) + (voice.numbers?.has(id) ? ` · voice ${voice.numbers.get(id)}` : '') + (voice.noting.has(id) ? ' (transcribing)' : '');
+    li.textContent = label;
     list.append(li);
+    const cli = document.createElement('li');
+    cli.textContent = label;
+    chatList.append(cli);
   }
   drawNotes();
   if (!voice.listed.size) {
-    const li = document.createElement('li');
-    li.className = 'none';
-    li.textContent = 'Nobody is in voice yet.';
-    list.append(li);
+    for (const target of [list, chatList]) {
+      const li = document.createElement('li');
+      li.className = 'none';
+      li.textContent = 'Nobody is in voice yet.';
+      target.append(li);
+    }
   }
 }
 
 function voiceEnded() {
+  const focused = [$('voice'), $('chat-voice'), $('voice-why')].some((part) => part.contains(document.activeElement));
   if (voice.mic) hangUp('This room has ended, and voice with it.');
-  $('voice').hidden = $('voice-off').hidden = true;
-  drawNotes();
+  drawVoice();
+  if (focused) (!$('notes').hidden && $('notes').offsetParent ? $('notes') : document.querySelector('[role="tab"][aria-selected="true"]'))?.focus();
 }
 
 // The microphone is asked for before a place is taken, so a refused prompt holds none. The newcomer calls everyone
@@ -783,13 +839,13 @@ function voiceEnded() {
 // the browser's question; it joins muted when the browser said it would not ask, when this tab had the microphone before,
 // a reload included, or when the microphone came faster than a person can answer while the page was in view. So no
 // microphone goes live without a click. A name left empty joins as Guest.
-async function joinVoice(auto) {
+async function joinVoice(auto, fromChat = false) {
   voice.tried = true;
   if (!isSecureContext) return voiceSay('Voice needs this page over https.');
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return voiceSay('This browser cannot make voice calls.');
   if (auto && locked && !admin) return voiceSay('This room is locked. Only the person who started it can join voice.');
   if (auto && voice.listed.size >= voice.max) return voiceSay(`Voice is full: ${voice.max} people are in it.`);
-  voice.joining = $('voice-join').disabled = true;
+  voice.joining = $('voice-join').disabled = $('chat-voice-join').disabled = true;
   const before = auto && hadMic();
   const asks = !auto || (!before && (await micAsks()));
   voiceSay(!auto ? 'Asking for your microphone.' : asks ? 'Voice is on. Allow your microphone to join, or block it to stay out.' : 'Joining voice, muted.');
@@ -805,7 +861,7 @@ async function joinVoice(auto) {
     if (!voice.mic) return void talk({ leave: true }).catch(() => {}); // hung up while the join was on its way
     voice.joined = true;
     drawVoice();
-    if (!auto) (voice.ptt ? $('voice-talk') : $('voice-mute')).focus(); // a page that joined by itself takes no focus
+    if (!auto) (fromChat ? (voice.ptt ? $('chat-voice-talk') : $('chat-voice-mute')) : (voice.ptt ? $('voice-talk') : $('voice-mute'))).focus(); // a page that joined by itself takes no focus
     const noting = voice.allow && notes.answer === 'yes' && !notesOffHere();
     voiceSay(`${voice.ptt ? 'You are in voice, with push to talk: hold Talk, or the Space bar, to speak.' : voice.muted ? 'You are in voice, muted. Press Unmute to talk.' : 'You joined voice.'}${noting ? ' Transcribe my voice is on.' : voice.allow && !notes.answer ? ` ${ask()}` : ''}`);
     if (noting) wantNotes(true, true);
@@ -820,7 +876,7 @@ async function joinVoice(auto) {
     const why = no && auto ? 'You stayed out of voice, as the microphone was not allowed. To join, press Join voice.' : e instanceof DOMException ? NO_MIC[e.name] ?? 'Your microphone could not start. Try again.' : e.message;
     hangUp(why);
   } finally {
-    voice.joining = $('voice-join').disabled = false;
+    voice.joining = $('voice-join').disabled = $('chat-voice-join').disabled = false;
   }
 }
 
@@ -898,14 +954,14 @@ function voiceDrop(id, only) {
 // Ends every call and gives the microphone back, so the browser shows it in use no more.
 function hangUp(message) {
   stopNotes();
-  const focused = [$('voice-in'), $('top-voice')].some((part) => part.contains(document.activeElement));
+  const focused = [$('voice-in'), $('top-voice'), $('chat-voice')].some((part) => part.contains(document.activeElement));
   for (const id of [...voice.calls.keys()]) voiceDrop(id);
   for (const track of voice.mic?.getTracks() ?? []) track.stop();
   Object.assign(voice, { mic: null, joined: false, muted: false, holding: false });
   setMic();
   drawVoice();
   // Mute or Leave had the focus, and is hidden now: Join voice where it shows, or else the tab shown, never the page.
-  if (focused) ($('voice-join').offsetParent ? $('voice-join') : document.querySelector('[role="tab"][aria-selected="true"]'))?.focus();
+  if (focused) ($('chat-voice-join').offsetParent ? $('chat-voice-join') : $('voice-join').offsetParent ? $('voice-join') : document.querySelector('[role="tab"][aria-selected="true"]'))?.focus();
   voiceSay(message);
 }
 
@@ -921,8 +977,9 @@ function setMic() {
     if (notes.clip && !on && !voice.ptt) notes.clip.muted = true;
     if (notes.on) cut();
   }
-  $('voice-mute').textContent = voice.muted ? 'Unmute' : 'Mute';
+  $('voice-mute').textContent = $('chat-voice-mute').textContent = voice.muted ? 'Unmute' : 'Mute';
   $('voice-talk').setAttribute('aria-pressed', String(voice.holding));
+  $('chat-voice-talk').setAttribute('aria-pressed', String(voice.holding));
 }
 function hold(on) {
   if (voice.holding === on || (on && (!voice.ptt || !voice.joined))) return;
@@ -930,14 +987,20 @@ function hold(on) {
   setMic();
 }
 
-$('voice-join').addEventListener('click', () => (left(false), joinVoice(false)));
-$('voice-mute').addEventListener('click', () => ((voice.muted = !voice.muted) || armed(true), setMic(), voiceSay(voice.muted ? 'You are muted.' : 'Your microphone is on.')));
-$('voice-leave').addEventListener('click', () => {
+const joinVoiceClick = (fromChat = false) => () => (left(false), joinVoice(false, fromChat));
+const muteVoiceClick = () => ((voice.muted = !voice.muted) || armed(true), setMic(), voiceSay(voice.muted ? 'You are muted.' : 'Your microphone is on.'));
+const leaveVoiceClick = (returnTo) => () => {
   left(true);
   talk({ leave: true }).catch(() => {});
   hangUp('You left voice. This page stays out until you join again.');
-  $('voice-join').focus();
-});
+  returnTo.focus();
+};
+$('voice-join').addEventListener('click', joinVoiceClick(false));
+$('chat-voice-join').addEventListener('click', joinVoiceClick(true));
+$('voice-mute').addEventListener('click', muteVoiceClick);
+$('chat-voice-mute').addEventListener('click', muteVoiceClick);
+$('voice-leave').addEventListener('click', leaveVoiceClick($('voice-join')));
+$('chat-voice-leave').addEventListener('click', leaveVoiceClick($('chat-voice-join')));
 $('voice-ptt').addEventListener('change', () => {
   voice.ptt = $('voice-ptt').checked;
   keep('nasc-rooms-ptt', voice.ptt ? 'on' : 'off');
@@ -949,18 +1012,21 @@ $('voice-ptt').addEventListener('change', () => {
 // Talk holds while pressed, by mouse, touch or pen, even when the pointer slides off it; Space or Enter on it; or the
 // Space bar anywhere it types nothing and presses no other control. Anything that could lose the key's release lets go.
 const talkButton = $('voice-talk');
-talkButton.addEventListener('pointerdown', (ev) => ev.button || (talkButton.setPointerCapture(ev.pointerId), armed(true), hold(true)));
-for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) talkButton.addEventListener(type, () => hold(false));
-talkButton.addEventListener('contextmenu', (ev) => ev.preventDefault()); // a long press holds, and opens no menu
-// A click with no press behind it, as a screen reader sends, cannot be held: it turns Talk on, and the next one off.
-talkButton.addEventListener('click', (ev) => ev.detail === 0 && (armed(true), hold(!voice.holding)));
+const chatTalkButton = $('chat-voice-talk');
+for (const btn of [talkButton, chatTalkButton]) {
+  btn.addEventListener('pointerdown', (ev) => ev.button || (btn.setPointerCapture(ev.pointerId), armed(true), hold(true)));
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(type, () => hold(false));
+  btn.addEventListener('contextmenu', (ev) => ev.preventDefault()); // a long press holds, and opens no menu
+  // A click with no press behind it, as a screen reader sends, cannot be held: it turns Talk on, and the next one off.
+  btn.addEventListener('click', (ev) => ev.detail === 0 && (armed(true), hold(!voice.holding)));
+}
 // Space or Enter on Talk itself; the Space bar only where nothing has the focus, once the person has acted for voice in
 // this tab. Anywhere else, a tab's section, a field or another control, Space does what it always does.
-const talkKey = (ev, at = document.activeElement) => (at === talkButton ? ev.key === ' ' || ev.key === 'Enter' : ev.key === ' ' && (!at || at === document.body) && armed());
+const talkKey = (ev, at = document.activeElement) => (at === talkButton || at === chatTalkButton ? ev.key === ' ' || ev.key === 'Enter' : ev.key === ' ' && (!at || at === document.body) && armed());
 addEventListener('keydown', (ev) => {
   if (!voice.ptt || !voice.joined || !talkKey(ev)) return;
   ev.preventDefault(); // no scroll, and no click
-  if (ev.target === talkButton || document.activeElement === talkButton) armed(true);
+  if (ev.target === talkButton || ev.target === chatTalkButton || document.activeElement === talkButton || document.activeElement === chatTalkButton) armed(true);
   if (!ev.repeat) hold(true);
 });
 addEventListener('keyup', (ev) => voice.holding && (ev.key === ' ' || ev.key === 'Enter') && (ev.preventDefault(), hold(false)));
@@ -978,7 +1044,7 @@ addEventListener('pagehide', () => voice.joined && fetch(api(`/${code}/talk`), {
 const notes = { want: false, on: false, answer: { yes: 'yes', on: 'yes', no: 'no', off: 'no' }[keep('nasc-rooms-notes')] ?? null, asked: false, clip: null, tick: 0, ctx: null, queue: [], sending: false };
 if (notes.answer) keep('nasc-rooms-notes', notes.answer);
 // Where to answer, beside what it means: on a screen narrower than room.css's 43rem, Chat's notes are behind a button.
-const ask = () => `Voice notes are on in this room: answer Transcribe my voice in rooms, Yes or No, under your voice controls on Start or at the top of the voice notes on Chat${window.matchMedia?.('(min-width: 43rem)')?.matches ?? true ? '' : ', behind its Voice notes button'}.`;
+const ask = () => `Voice notes are on in this room: answer Transcribe my voice in rooms, Yes or No, under your voice controls on Start or at the top of the voice notes on Chat${window.matchMedia?.('(min-width: 43rem)')?.matches ?? true ? '' : ', behind its Voice & notes button'}.`;
 const CLIP_TYPE = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((t) => window.MediaRecorder?.isTypeSupported(t));
 
 function record() {
@@ -1237,11 +1303,109 @@ function addNote(n) {
   drawNotes();
 }
 function drawNotes() {
-  $('notes').hidden = !notesSeen && !voice.allow;
-  $('notes-none').hidden = notesSeen > 0;
+  const showVoice = !over && voice.on;
+  const showNotes = Boolean(notesSeen || voice.allow);
+  $('notes').hidden = !showVoice && !showNotes;
+  $('split').hidden = $('notes').hidden;
+  $('notes-title').textContent = showVoice && showNotes ? 'Voice & notes' : showVoice ? 'Voice' : 'Voice notes';
+  $('notes-hint').hidden = !showNotes;
+  $('notes-none').hidden = !showNotes || notesSeen > 0;
   updateNotesSend();
 }
 // ---- End of voice ------------------------------------------------------------------------------------------------
+
+// Draggable and keyboard-accessible vertical splitter between Chat and the right Voice / Voice notes pane.
+const SPLIT_KEY = 'nasc-rooms-split';
+const SPLIT_DEFAULT = 380;
+function setupSplit() {
+  const beside = document.querySelector('#chat .beside');
+  const handle = $('split');
+  if (!beside || !handle) return;
+  const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const minWidth = () => Math.round(15 * rem());
+  const maxWidth = () => {
+    const min = minWidth();
+    if (!beside.clientWidth) return Math.max(min, 900);
+    return Math.max(min, Math.floor(Math.min(beside.clientWidth * 0.55, beside.clientWidth - 19.5 * rem())));
+  };
+  const clamp = (w) => Math.round(Math.min(Math.max(w, minWidth()), maxWidth()));
+  let preferred = null;
+  const syncAria = (now) => {
+    const min = minWidth();
+    const max = maxWidth();
+    const cur = now ?? (Math.round($('notes').getBoundingClientRect().width) || clamp(SPLIT_DEFAULT));
+    handle.setAttribute('aria-valuemin', String(min));
+    handle.setAttribute('aria-valuemax', String(max));
+    handle.setAttribute('aria-valuenow', String(Math.min(Math.max(cur, min), max)));
+  };
+  const apply = (w, save = false) => {
+    const px = clamp(w);
+    beside.style.setProperty('--notes-w', `${px}px`);
+    syncAria(px);
+    if (save) {
+      preferred = px;
+      keep(SPLIT_KEY, String(px));
+    }
+    return px;
+  };
+  const reset = () => {
+    preferred = null;
+    beside.style.removeProperty('--notes-w');
+    try { localStorage.removeItem(SPLIT_KEY); } catch {}
+    syncAria();
+  };
+  const saved = Number(keep(SPLIT_KEY));
+  if (Number.isFinite(saved) && saved >= minWidth()) {
+    preferred = saved;
+    apply(saved);
+  } else {
+    syncAria();
+  }
+  let dragging = false;
+  let moved = false;
+  let startX = 0;
+  let startW = SPLIT_DEFAULT;
+  handle.addEventListener('pointerdown', (ev) => {
+    if (ev.button) return;
+    dragging = true;
+    moved = false;
+    startX = ev.clientX;
+    startW = $('notes').getBoundingClientRect().width || SPLIT_DEFAULT;
+    handle.setPointerCapture(ev.pointerId);
+    beside.classList.add('resizing');
+    ev.preventDefault();
+  });
+  handle.addEventListener('pointermove', (ev) => {
+    if (!dragging) return;
+    if (Math.abs(ev.clientX - startX) >= 2) moved = true;
+    if (moved) apply(startW + (startX - ev.clientX));
+  });
+  const stopDrag = (ev) => {
+    if (!dragging) return;
+    dragging = false;
+    beside.classList.remove('resizing');
+    if (moved && ev.type !== 'pointercancel') {
+      const cur = $('notes').getBoundingClientRect().width;
+      if (cur) apply(cur, true);
+    }
+  };
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(t, stopDrag);
+  handle.addEventListener('dblclick', reset);
+  handle.addEventListener('keydown', (ev) => {
+    const step = ev.shiftKey ? 64 : 24;
+    const cur = $('notes').getBoundingClientRect().width || SPLIT_DEFAULT;
+    if (ev.key === 'ArrowLeft') (ev.preventDefault(), apply(cur + step, true));
+    else if (ev.key === 'ArrowRight') (ev.preventDefault(), apply(cur - step, true));
+    else if (ev.key === 'Home') (ev.preventDefault(), apply(maxWidth(), true));
+    else if (ev.key === 'End') (ev.preventDefault(), apply(minWidth(), true));
+    else if (ev.key === 'Enter') (ev.preventDefault(), reset());
+  });
+  new ResizeObserver(() => {
+    if (!beside.clientWidth) return;
+    if (preferred !== null) apply(preferred);
+    else syncAria();
+  }).observe(beside);
+}
 
 // Reporting a problem: our email, on the official server only. The draft takes the browser's name and nothing else,
 // so no room code, key or message can get into it.

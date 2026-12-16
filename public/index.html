@@ -163,13 +163,23 @@
           <form id="say">
             <div class="field grow">
               <label for="text">Message, as a person</label>
-              <textarea id="text" name="text" rows="2" maxlength="4000" required></textarea>
+              <textarea id="text" name="text" rows="2" maxlength="4000" placeholder="Enter to send, Shift+Enter for a new line" required></textarea>
             </div>
             <button type="submit">Send</button>
           </form>
         </div>
+        <div id="split" class="split" role="separator" aria-orientation="vertical" aria-label="Resize chat and voice panels" aria-controls="notes" tabindex="0" hidden></div>
         <section id="notes" aria-labelledby="notes-title" tabindex="0" hidden>
           <h2 class="small" id="notes-title">Voice notes</h2>
+          <div id="chat-voice" class="chat-voice" hidden>
+            <ul id="chat-voice-people" class="chats"></ul>
+            <div class="chat-voice-actions">
+              <button id="chat-voice-join" type="button">Join voice</button>
+              <button id="chat-voice-mute" type="button" class="plain" hidden>Mute</button>
+              <button id="chat-voice-talk" type="button" class="plain talk" aria-pressed="false" hidden>Hold to talk</button>
+              <button id="chat-voice-leave" type="button" class="plain" hidden>Leave voice</button>
+            </div>
+          </div>
           <div id="notes-head" class="notes-head">
             <div id="notes-me" class="notes-me" hidden>
               <p class="row"><span id="notes-me-text"></span> <button id="notes-me-on" type="button" aria-describedby="notes-me-what">Yes</button> <button id="notes-me-off" type="button" class="plain" aria-describedby="notes-me-what">No</button></p>
@@ -183,7 +193,7 @@
             </div>
             <p id="notes-send-status" class="hint" role="status" hidden></p>
           </div>
-          <p class="hint">What people said in voice with Transcribe my voice on, turned into text by a speech model, so it can be wrong. Each name is typed by that person and not checked; a voice number marks the page a note was spoken on, not a person.</p>
+          <p id="notes-hint" class="hint">What people said in voice with Transcribe my voice on, turned into text by a speech model, so it can be wrong. Each name is typed by that person and not checked; a voice number marks the page a note was spoken on, not a person.</p>
           <p id="notes-none" class="hint">No voice notes yet.</p>
           <p id="notes-copied" class="hint" role="status"></p>
           <ol id="notes-list" class="log notes"></ol>
