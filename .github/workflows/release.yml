@@ -294,4 +294,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; *) pre= ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "NASC Rooms $GITHUB_REF_NAME" --generate-notes $pre
+          notes=$(cat <<'EOF'
+          ### Downloads
+
+          | System | File | Notes |
+          | --- | --- | --- |
+          | **Windows** (x64 & Arm) | `nasc-rooms-windows-x64.exe` | Signed by Archerion LLC. Double-click to install for your user account (no admin rights). |
+          | **macOS** (Apple silicon & Intel) | `nasc-rooms-macos.dmg` | Drag to Applications and open once. |
+          | **Ubuntu / Debian** | `nasc-rooms-linux-x64.deb` / `nasc-rooms-linux-arm64.deb` | `sudo apt install ./nasc-rooms-linux-x64.deb` |
+          | **One-line installers** | PowerShell: `irm https://rooms.archerionlabs.com/install.ps1 \| iex` | macOS/Linux: `curl -fsSL https://rooms.archerionlabs.com/install.sh \| sh` |
+          | **npm** (Node 22+) | `npm i -g nasc-rooms` | Use `npm.cmd` in Windows PowerShell. |
+
+          All release binaries are listed in `SHA256SUMS.txt`. Full docs: [README](https://github.com/archerionlabs/nasc-rooms#readme) and [SAFETY.md](https://github.com/archerionlabs/nasc-rooms/blob/main/SAFETY.md).
+          EOF
+          )
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "NASC Rooms $GITHUB_REF_NAME" --notes "$notes" --generate-notes $pre

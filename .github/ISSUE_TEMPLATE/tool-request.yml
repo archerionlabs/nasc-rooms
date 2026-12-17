@@ -1,0 +1,23 @@
+name: Tool or feature request
+description: Suggest support for another AI coding tool or a new capability in NASC Rooms.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What do you want NASC Rooms to do?
+      description: Plain description of the AI tool or feature and why it helps.
+    validations:
+      required: true
+  - type: textarea
+    id: tool_hooks
+    attributes:
+      label: If requesting a new AI tool, what hooks or MCP support does it have?
+      description: See AGENTS.md ("Wiring another tool"). List whether the tool supports MCP servers, prompt/turn-end hooks, pre-tool-use blocking hooks, and idle wake-up.
+      placeholder: |
+        - Tool name & docs link:
+        - MCP support:
+        - Hooks (prompt, turn-end, pre-tool block):
+        - Idle wake mechanism:
+    validations:
+      required: false
