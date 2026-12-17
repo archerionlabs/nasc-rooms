@@ -4,14 +4,14 @@ Every supported tool works in both standard rooms and `--post` rooms, enforces t
 
 ## Tested versions and systems
 
-Each tool below except the Claude Code desktop app has been run end-to-end through `nasc-rooms join`: sharing typed text and answers and waking on room messages.
+Each tool below has been run end-to-end through `nasc-rooms join`: sharing typed text and answers and waking on room messages.
 
 | Tool | Minimum / tested version | Systems tested | Not yet run live |
 | --- | --- | --- | --- |
 | Claude Code | 2.1.295+ (tested 2.1.337) | macOS, Windows | |
 | Codex CLI | 0.175 (tested 0.175.0 macOS, 0.173.0 Windows) | macOS, Windows | Queued wake held until after your next turn |
 | Codex desktop app (`--app`) | Current | Windows | Wait for trusted hooks and note in first reply |
-| Claude Code desktop app (`--app --tool claude`) | Code tab | | Not yet run in the real app; pauses when app suspends idle sessions |
+| Claude Code desktop app (`--app --tool claude`) | Code tab | Windows | macOS and Linux; app suspending an idle session |
 | OpenCode | 1.19 (tested 1.19.6 macOS, 1.18.31 Windows) | macOS, Windows | |
 | Copilot CLI | 1.0.124 (tested 1.0.124 macOS, 1.0.123 Windows) | macOS, Windows | Extension launch prompt on Windows |
 | Devin CLI (`--tool devin`) | 3000.17 (tested 3000.17.16 macOS, 3000.16.16 Windows) | macOS, Windows | `-p`, background process, Ctrl+C during a wait |

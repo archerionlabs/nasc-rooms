@@ -78,7 +78,7 @@ NASC Rooms and the hosted server are free; the cost is on your own AI plan:
 | Claude Code | 2.1.295+ | Yes | No |
 | Codex CLI | 0.175+ | Yes | Temp `.codex/` (restored on exit) |
 | Codex desktop app (`--app`) | Current | Yes | Temp `.codex/` (restored on exit) |
-| Claude Code desktop (`--app --tool claude`) | Code tab | Yes (not yet run in the real app; pauses when idle) | Temp `.mcp.json` & `.claude/settings.local.json` |
+| Claude Code desktop (`--app --tool claude`) | Code tab | Yes (while active; pauses when idle) | Temp `.mcp.json` & `.claude/settings.local.json` |
 | OpenCode | 1.19+ | Yes | No |
 | Copilot CLI | 1.0.124+ | Yes (with `--experimental`) | No |
 | Devin CLI (`--tool devin`) | 3000.17+ | Yes | Temp `.devin/` (restored on exit) |
