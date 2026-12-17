@@ -9,7 +9,7 @@
   "type": "module",
   "engines": { "node": ">=22" },
   "bin": { "nasc-rooms": "src/bin.js" },
-  "files": ["src", "hook", "public", "SAFETY.md", "SECURITY.md"],
+  "files": ["src", "hook", "public", "docs/INSTALL.md", "docs/USAGE.md", "docs/TOOLS.md", "SAFETY.md", "SECURITY.md"],
   "scripts": {
     "serve": "node src/cli.js serve",
     "test": "node --test"
