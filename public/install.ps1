@@ -82,7 +82,7 @@ $arch = @{ AMD64 = 'x64'; ARM64 = 'x64' }[$machine]
   # only its page, and anything it has to say goes on the page or in a message box.
   $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
   $start = "`"$conhost`" --headless `"$exe`" open --hidden"
-  # For a room page's Join with my AI link: open takes only the room code from it and asks before it joins.
+  # For a room page's Start your AI buttons: open takes only the room code from it and asks before it joins.
   $open = "$start `"%1`""
   $links = if ($scheme) { $scheme } else { 'nasc-rooms' }
   if ($shown) {
@@ -96,9 +96,9 @@ $arch = @{ AMD64 = 'x64'; ARM64 = 'x64' }[$machine]
       $link.CreateSubKey('shell\open\command').SetValue('', $open, 'String')
       # The name a browser shows when it asks before it opens the link: without it, conhost.exe's own, Console Window Host.
       $link.CreateSubKey('shell\open').SetValue('FriendlyAppName', 'NASC Rooms')
-      Write-Host "Registered ${links}:// links for your account, so Join with my AI on a room page opens NASC Rooms, with no console window."
+      Write-Host "Registered ${links}:// links for your account, so the Start your AI buttons on a room page open NASC Rooms, with no console window."
     } catch {
-      Write-Host "${links}:// links could not be registered on this computer, so Join with my AI on a room page does not open NASC Rooms here. Everything else works."
+      Write-Host "${links}:// links could not be registered on this computer, so the Start your AI buttons on a room page do not open NASC Rooms here. Everything else works."
     }
   }
 

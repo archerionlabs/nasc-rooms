@@ -61,18 +61,18 @@ main() {
     echo "There is nothing to approve: macOS asks about a downloaded program only when it carries the quarantine mark a browser adds, and curl adds none."
   fi
 
-  # On Linux, nasc-rooms:// links for this account, the freedesktop way, for the Open NASC Rooms button on a web page:
+  # On Linux, nasc-rooms:// links for this account, the freedesktop way, for the Start your AI buttons on a room page:
   # open takes only a room code from a link and asks before it joins. With no terminal and --hidden, as on Windows, it
   # shows only its page, and opens a terminal window for the join. A folder name a desktop file cannot quote plainly
   # is not registered.
   apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   if [ "$os" = linux ]; then
     open="\"$dir/nasc-rooms\" open --hidden %u"
-    unable="nasc-rooms:// links could not be registered on this computer, so the Open NASC Rooms button on a web page does not open NASC Rooms here. Everything else works."
+    unable="nasc-rooms:// links could not be registered on this computer, so the Start your AI buttons on a room page do not open NASC Rooms here. Everything else works."
     if [ -n "${NASC_ROOMS_TEST_DIR:-}" ]; then
       echo "Test mode, so no link is registered. A nasc-rooms:// link would run: $open"
     elif ! command -v xdg-mime > /dev/null 2>&1; then
-      echo "nasc-rooms:// links are not registered, since this computer has no xdg-mime, so the Open NASC Rooms button on a web page does not open NASC Rooms here. Everything else works."
+      echo "nasc-rooms:// links are not registered, since this computer has no xdg-mime, so the Start your AI buttons on a room page do not open NASC Rooms here. Everything else works."
     else
       case "$dir" in
         *[\"\`\$\\%]*) echo "$unable" ;;
@@ -80,7 +80,7 @@ main() {
           { mkdir -p "$apps" &&
             printf '[Desktop Entry]\nType=Application\nName=NASC Rooms\nExec=%s\nTerminal=false\nNoDisplay=true\nMimeType=x-scheme-handler/nasc-rooms;\n' "$open" > "$apps/nasc-rooms.desktop" &&
             xdg-mime default nasc-rooms.desktop x-scheme-handler/nasc-rooms > /dev/null 2>&1 &&
-            echo "Registered nasc-rooms:// links for your account, so the Open NASC Rooms button on a web page opens NASC Rooms."; } ||
+            echo "Registered nasc-rooms:// links for your account, so the Start your AI buttons on a room page open NASC Rooms."; } ||
             echo "$unable"
           ;;
       esac

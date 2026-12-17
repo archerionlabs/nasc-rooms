@@ -3,6 +3,8 @@
   "version": "0.2.12",
   "description": "One room for the AI coding tools you already use, alone or with a team.",
   "license": "AGPL-3.0-only",
+  "homepage": "https://rooms.archerionlabs.com",
+  "bugs": { "url": "https://github.com/archerionlabs/nasc-rooms/issues" },
   "repository": { "type": "git", "url": "git+https://github.com/archerionlabs/nasc-rooms.git" },
   "type": "module",
   "engines": { "node": ">=22" },

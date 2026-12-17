@@ -11,7 +11,7 @@ body:
     attributes:
       label: AI tool and its version
       description: The tool the chat ran in, and the output of its --version. Write "none" for a bug in the room server or the room page alone.
-      placeholder: Claude Code 2.1.335
+      placeholder: Claude Code 2.1.337
     validations:
       required: true
   - type: input
@@ -36,9 +36,8 @@ body:
       label: Steps
       description: The commands you ran, what you expected, and what happened instead. If a hook misbehaved, hook.log in NASC_ROOMS_HOME (~/.nasc-rooms by default) may say why. Check it for anything private before you paste it.
       placeholder: |
-        1. nasc-rooms serve
-        2. nasc-rooms start --tool opencode
-        3. ...
+        1. nasc-rooms start --local --tool opencode
+        2. ...
         Expected: ...
         What happened: ...
     validations:
