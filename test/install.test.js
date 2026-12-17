@@ -246,7 +246,7 @@ test('the installer, run by sh on Linux, registers nasc-rooms:// links for the a
     const desktop = join(home, '.local', 'share', 'applications', 'nasc-rooms.desktop');
     assert.equal(readFileSync(desktop, 'utf8'), `[Desktop Entry]\nType=Application\nName=NASC Rooms\nExec="${program}" open --hidden %u\nTerminal=false\nNoDisplay=true\nMimeType=x-scheme-handler/nasc-rooms;\n`);
     assert.equal(readFileSync(join(home, 'xdg-mime.args'), 'utf8'), 'default nasc-rooms.desktop x-scheme-handler/nasc-rooms\n');
-    assert.ok(real.out.includes('Registered nasc-rooms:// links for your account, so the Open NASC Rooms button on a web page opens NASC Rooms.'), real.out);
+    assert.ok(real.out.includes('Registered nasc-rooms:// links for your account, so the Start your AI buttons on a room page open NASC Rooms.'), real.out);
     const unlink = `  "${program}" undo --all && rm "${program}" && rm -f "${desktop}" && sed -i '/^x-scheme-handler\\/nasc-rooms=nasc-rooms\\.desktop;*$/d' "${mimeapps}"`;
     assert.ok(real.out.split('\n').includes(unlink), real.out);
     // The uninstall line, run by sh, with a program that only checks it was asked to undo every join.
