@@ -359,12 +359,12 @@ test('a chat of Devin\'s terminal app is woken by a block at its turn end once i
     assert.equal((await devinStop({ session_id: 'dw3', last_assistant_message: 'ok', stop_hook_active: false }, { db: db.file }).ended).out, '');
     assert.deepEqual([room.waits, stateOf('dw3').devinTerminal], [waits3, false]);
     // A lookup that reads no parents, here with no PowerShell where Windows keeps it, is a no for this turn end and is
-    // not kept, so the next turn end asks again.
+    // not kept, so the next turn end asks again. Git Bash spells the variable SYSTEMROOT, which would win over ours.
     if (process.platform === 'win32') {
       devinChat('dw4', room.base);
       db.typed('dw4', 'hello');
       db.saved('dw4', 'hello');
-      const blind = await devinStop({ session_id: 'dw4', last_assistant_message: 'ok', stop_hook_active: false }, { db: db.file, env: { SystemRoot: join(HOME, 'no-windows') } }).ended;
+      const blind = await devinStop({ session_id: 'dw4', last_assistant_message: 'ok', stop_hook_active: false }, { db: db.file, env: { SYSTEMROOT: null, SystemRoot: join(HOME, 'no-windows') } }).ended;
       assert.deepEqual([blind.out, room.waits, stateOf('dw4').devinTerminal], ['', waits3, undefined]);
     }
   } finally {

@@ -2485,7 +2485,7 @@ test('a background desktop-app join runs without stdin, cleans up automatically 
     const leaveDir = mkdtempSync(join(tmpdir(), 'nasc-rooms-bg-leave-'));
     const childLeave = spawn(process.execPath, [cli, 'join', code, '--server', base, '--tool', 'claude', '--app', '--name', 'BgLeave'], {
       cwd: leaveDir,
-      env: { ...process.env, NASC_ROOMS_HOME: home, NASC_ROOMS_TABS: 'off', NASC_ROOMS_BACKGROUND: '1', NASC_ROOMS_TEST_POLL_MS: '100' },
+      env: { ...terminal, NASC_ROOMS_HOME: home, NASC_ROOMS_TABS: 'off', NASC_ROOMS_BACKGROUND: '1', NASC_ROOMS_TEST_POLL_MS: '100' },
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     const leaveEnded = new Promise((done) => childLeave.on('exit', (c) => done(c ?? 1)));
