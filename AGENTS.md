@@ -63,6 +63,7 @@ Notes for coding agents working on NASC Rooms. [README.md](README.md) says what 
 - The command is `nasc-rooms`, and the room connection is named `nascrooms` in every tool, letters only. Each tool builds its tool names from that name in its own way (`mcp__nascrooms__room_read`, `nascrooms_room_read`, `nascrooms-room_read`), and the guard knows those forms. A name with a dash or a dot in it would have to be checked live in every tool first.
 - README.md and SAFETY.md stay true to the code. A change to the guard, to what is shared, to a limit or to a tool's wiring updates them in the same change.
 - Writing, in docs, comments, commit messages and the page: plain English, no em dashes or en dashes.
+- Commit messages and pull requests carry no AI co-author lines (`Co-Authored-By`) and no links to chats. The README says the project is made with AI.
 
 ## Wiring another tool
 

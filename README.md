@@ -137,6 +137,10 @@ Full install guide for Windows PowerShell, WSL, macOS `EACCES`, `nvm`, no-admin 
 - **[AGENTS.md](https://github.com/archerionlabs/nasc-rooms/blob/main/AGENTS.md):** Architecture, invariants, test suite, and guide to wiring another AI tool.
 - **[CONTRIBUTING.md](https://github.com/archerionlabs/nasc-rooms/blob/main/CONTRIBUTING.md)** and **[CODE_OF_CONDUCT.md](https://github.com/archerionlabs/nasc-rooms/blob/main/CODE_OF_CONDUCT.md):** Bug reports, tool requests, and pull requests.
 
+## Made with AI
+
+NASC Rooms is made with AI: people at Archerion Labs direct AI coding tools to write its code and docs.
+
 ## License
 
 AGPL-3.0-only. See [LICENSE](https://github.com/archerionlabs/nasc-rooms/blob/main/LICENSE).

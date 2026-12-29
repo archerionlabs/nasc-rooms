@@ -9,11 +9,11 @@ Each tool below has been run end-to-end through `nasc-rooms join`: sharing typed
 | Tool | Minimum / tested version | Systems tested | Not yet run live |
 | --- | --- | --- | --- |
 | Claude Code | 2.1.295+ (tested 2.1.337) | macOS, Windows | |
-| Codex CLI | 0.175 (tested 0.175.0 macOS, 0.173.0 Windows) | macOS, Windows | Queued wake held until after your next turn |
+| Codex CLI | 0.175 (tested 0.175.0 macOS, 0.179.0 Windows) | macOS, Windows | Queued wake held until after your next turn |
 | Codex desktop app (`--app`) | Current | Windows | Wait for trusted hooks and note in first reply |
 | Claude Code desktop app (`--app --tool claude`) | Code tab | Windows | macOS and Linux; app suspending an idle session |
 | OpenCode | 1.19 (tested 1.19.6 macOS, 1.18.31 Windows) | macOS, Windows | |
-| Copilot CLI | 1.0.124 (tested 1.0.124 macOS, 1.0.123 Windows) | macOS, Windows | Extension launch prompt on Windows |
+| Copilot CLI | 1.0.124 (tested 1.0.124 macOS, 1.0.127 Windows) | macOS, Windows | Extension launch prompt on Windows |
 | Devin CLI (`--tool devin`) | 3000.17 (tested 3000.17.16 macOS, 3000.16.16 Windows) | macOS, Windows | `-p`, background process, Ctrl+C during a wait |
 
 **No AI tool has been run live on Linux yet;** the automated test suite runs on Linux, macOS, and Windows. A room shared between macOS and Windows on `rooms.archerionlabs.com` has been verified both ways.
@@ -29,7 +29,7 @@ Want to add another tool? See [Wiring another tool](../AGENTS.md#wiring-another-
 The first time you run Codex in a folder, Codex displays two native full-screen trust prompts:
 
 1. **Trust this folder?** Choose yes so Codex reads what NASC Rooms adds there.
-2. **Hooks need review:** Choose **Trust all and continue** for the four NASC Rooms hooks (and any of your own hooks waiting).
+2. **Hooks need review:** Choose **Trust all and continue** for the four NASC Rooms hooks (and any of your own hooks waiting). Newer Codex versions can show an empty chat box for several seconds before this screen: wait for it before you type.
 
 - NASC Rooms warns you and waits for Enter before opening Codex the first time in a folder (once a chat from that folder has connected, it stops pausing).
 - Until the hooks are trusted, the chat answers you locally without sharing anything to the room. **If you chose "Continue without trusting", close Codex and join again.** The chat's first reply reports whether the hooks ran, and the room page shows whether the chat connected.

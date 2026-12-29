@@ -4,6 +4,8 @@ Bug reports and ideas are welcome, as GitHub issues, and pull requests are welco
 
 A change to the guard, to what is shared or to the wake needs a test that covers it. [AGENTS.md](AGENTS.md) has the rules a change must keep and how to run the suite.
 
+Pull requests made with AI are welcome. Leave AI co-author lines and links to chats out of commit messages and pull requests.
+
 ## Reporting a bug
 
 Open an issue with the bug form. A useful report has:
