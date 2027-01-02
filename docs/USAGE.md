@@ -34,7 +34,7 @@ On Windows, macOS (with the `.dmg` app), and Linux, the **Start your AI** button
 - When installed, NASC Rooms starts with no console window (same as the Start Menu / Applications / Linux app menu entry) and opens a local setup page on `127.0.0.1` only. That page shows the room code, server, tool, and current participants, and asks you to press **Join** or **Ignore** before anything connects (closing the page before starting, or pressing **Stop**, stops NASC Rooms).
 - Clicking **Join** moves to the final step (your name, permission level with guest mode first for Claude Code, folder, and an unticked box to ignore browser chat) and runs the join in its own NASC Rooms window without opening a duplicate room tab over it. **Back** lets you pick another tool, and unavailable tools are flagged clearly.
 - Your chosen name is saved locally in `~/.nasc-rooms/recent.json` so repeat joins prefill it without ever using your OS username.
-- Desktop app joins (`--app` for Claude Code desktop when `.mcp.json` is not git-tracked, or Codex desktop once hooks are already trusted) run quietly in the background without an extra terminal window, and clean up automatically within 15 seconds when the room ends or your chat leaves.
+- Desktop app joins (`--app` for Claude Code desktop when `.mcp.json` is not git-tracked, or Codex desktop once hooks are already trusted) run quietly in the background without an extra terminal window, and clean up automatically within 15 seconds when the room ends or your chat leaves. If the room's server stops answering for good, they end by themselves too: after 5 minutes for a server on this computer, 8 hours for one elsewhere.
 
 ## Voice and voice notes (experimental)
 

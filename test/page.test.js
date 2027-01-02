@@ -384,6 +384,27 @@ test('a second start with no terminal while the page shows: on Windows the page 
   assert.deepEqual(readdirSync(join(home, 'launch')), []); // the lock and the address went with it
 });
 
+test('once answered, open ends with its join though the tab that answered was closed before it heard and another tab still shows the page', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'nasc-rooms-home-'));
+  writeFileSync(join(home, 'recent.json'), JSON.stringify({ folders: [mkdtempSync(join(tmpdir(), 'nasc-rooms-dir-'))] }));
+  const run = open('nasc-rooms://join/abcd2345efgh', {}, { noTerminal: true, home }); // no server answers there, so the join ends at once
+  const { origin, port, key, api } = await run.page();
+  const held = (path, tab) => fetch(origin + path, { headers: { 'X-Nasc-Rooms-Page': key }, signal: tab.signal });
+  const [answered, other] = [new AbortController(), new AbortController()];
+  try {
+    (await held('/api/alive', other)).body.getReader().read().catch(() => {});
+    assert.equal((await api('/api/go', { name: 'Kim', tool: 'claude-app', folder: '0' })).status, 200);
+    const wait = held('/api/room', answered).catch(() => {});
+    await until(() => refused('127.0.0.1', port)); // the wait has come: nothing new is taken from here
+    answered.abort();
+    await wait;
+    await until(() => run.child.exitCode !== null, 20_000, () => `open still runs. ${run.output()}`);
+    assert.equal(run.child.exitCode, 0, run.output());
+  } finally {
+    other.abort();
+  }
+});
+
 test('on a Mac, a program run from its disk image or a translocated copy asks to be moved to Applications first; the .command file Terminal gets runs exactly its words; a message page holds its line only as text', async () => {
   const { fromDiskImage, MOVE_FIRST } = await import('../src/page.js');
   const { commandFile, messagePage } = await import('../src/terminal.js');

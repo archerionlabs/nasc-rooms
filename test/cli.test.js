@@ -2537,6 +2537,37 @@ test('a background desktop-app join runs without stdin, cleans up automatically 
   });
 });
 
+test('a desktop-app join with no window ends, and puts the folder back, once its room server has missed 5 minutes of looks on this computer or 8 hours of them elsewhere, and not before', async () => {
+  // 127.0.0.2 stands for a server elsewhere: it is none of the names a join knows this computer by. A Mac has no such address.
+  for (const host of ['127.0.0.1', ...(process.platform === 'darwin' ? [] : ['127.0.0.2'])]) {
+    const elsewhere = host !== '127.0.0.1';
+    const answers = []; // what the next looks at the room get: a refusal, or the room itself
+    const { http, rooms } = createApp({}, { serve: (req, res) => req.url.endsWith('/look') && answers.shift() === 503 && (res.writeHead(503).end(), true) });
+    await new Promise((done) => http.listen(0, host, done));
+    const { code } = rooms.create('127.0.0.1');
+    const dir = mkdtempSync(join(tmpdir(), 'nasc-rooms-bg-gone-'));
+    const files = () => [join(dir, '.mcp.json'), join(dir, '.claude', 'settings.local.json')].map((f) => existsSync(f));
+    const kim = command(['join', code, '--server', `http://${host}:${http.address().port}`, '--tool', 'claude', '--app', '--name', 'Kim'], {
+      home: mkdtempSync(join(tmpdir(), 'nasc-rooms-home-')), dir, env: { NASC_ROOMS_BACKGROUND: '1', NASC_ROOMS_TEST_POLL_MS: elsewhere ? '1' : '50' },
+    });
+    try {
+      await until(() => files().every(Boolean), 15_000, kim.output);
+      // Twenty looks in a row are the end of a server here: not fifteen, nor fifteen more once it has answered again.
+      answers.push(...(elsewhere ? Array(60).fill(503) : [...Array(15).fill(503), 200, ...Array(15).fill(503)]), 200);
+      await until(() => !answers.length, 30_000, () => `${host}: ${answers.length} looks left. ${kim.output()}`);
+      assert.deepEqual([kim.exitCode, files()], [null, [true, true]], kim.output());
+      http.close();
+      http.closeAllConnections();
+      await until(() => kim.exitCode !== null, 60_000, () => `${host}: the join still runs. ${kim.output()}`);
+      assert.deepEqual([kim.exitCode, files()], [0, [false, false]], kim.output());
+    } finally {
+      kim.kill();
+      http.close();
+      http.closeAllConnections();
+    }
+  }
+});
+
 test('a crashed AI tool exits non-zero so open --plan keeps the terminal window open until Enter', async () => {
   await withServer(async ({ base, rooms }) => {
     const { code } = rooms.create('127.0.0.1');

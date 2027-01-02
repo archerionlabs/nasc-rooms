@@ -7,7 +7,7 @@ import { emitKeypressEvents } from 'node:readline';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { noProjectFolder, POWERSHELL } from '../hook/hook.mjs';
-import { OFFICIAL } from './rooms.js';
+import { LIMITS, LOOPBACK, OFFICIAL } from './rooms.js';
 import { COMMAND, cliArgs, HOME, onPath, has, serverOf, TOOLS, TYPED_CODE } from './cli-env.js';
 import { WINDOWS_FOLDER_WINDOW } from './windows-folder.js';
 import { post, readRecent, savedRoom, WAKES } from './room-client.js';
@@ -759,15 +759,21 @@ export async function desktopSession({ tool, dir, posting, server, ignorePage },
   const view = person ? liveView({ room, key, server, dir, prompt, record, opened, trust, open, page, claude, posting, news, ignorePage }) : undefined;
   const testPoll = !singleProgram && Number(process.env.NASC_ROOMS_TEST_POLL_MS);
   const pollMs = testPoll > 0 ? testPoll : 15_000;
+  // A server gone for good never says that the room is over, and a join with no window would wait for it for weeks. Rooms
+  // live in their server's memory, so one on this computer that misses every look for 5 minutes took the room with it.
+  // Elsewhere the network may be what is down, so there it takes 8 hours of them, the longest a room lasts.
+  const patience = (LOOPBACK.includes(new URL(server).hostname) ? 5 * 60_000 : LIMITS.maxAgeMs) / 15_000; // in looks, so sleep does not count
+  let missed = 0;
   await hold(
     closing,
-    () =>
-      post(`${server}/api/rooms/${room}/look`, { key }, 5000).then(async (r) => {
-        if (r.status === 404) return true; // room ended or this chat left via room_leave
-        if (!r.ok) return false;
-        const body = await r.json().catch(() => null);
-        return Boolean(body?.state?.limit?.over);
-      }, () => false),
+    async () => {
+      const r = await post(`${server}/api/rooms/${room}/look`, { key }, 5000).catch(() => null);
+      if (r?.status === 404) return true; // room ended or this chat left via room_leave
+      if (!r?.ok) return ++missed >= patience;
+      missed = 0;
+      const body = await r.json().catch(() => null);
+      return Boolean(body?.state?.limit?.over);
+    },
     () => {
       view?.();
       never = existsSync(record);

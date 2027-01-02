@@ -326,8 +326,8 @@ export async function showPage(link, seam, hidden) {
         if (!report || waiting) return refuse(res, 409, 'No join is waiting for its room.');
         waiting = true;
         http.close(); // nothing new from here, and no idle connection: this answer is all that is left
+        res.once('close', stop); // before the wait, or a tab closed during it leaves another tab of this page holding this program
         const answer = await report;
-        res.once('close', stop);
         return send(res, 200, answer);
       }
       if (route === 'POST /api/cancel') {
