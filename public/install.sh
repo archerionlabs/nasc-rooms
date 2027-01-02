@@ -111,6 +111,29 @@ main() {
     if [ -f "$mimeapps" ]; then unlink="$unlink && sed -i '/^x-scheme-handler\\/nasc-rooms=nasc-rooms\\.desktop;*\$/d' \"$mimeapps\""; fi
   fi
   printf '  %s\n' "\"$dir/nasc-rooms\" undo --all && rm \"$dir/nasc-rooms\"$unlink"
+  twice
 }
+
+# Says so when an npm copy is on the PATH as well. Typing nasc-rooms runs the one whose folder comes first there. npm's
+# command is a link to a package it keeps in lib, beside that folder. In ( ), so what it sets ends with it.
+twice() (
+  set -f
+  IFS=:
+  npm='' first=''
+  for d in $PATH; do
+    d=${d%/}
+    if [ "$d" = "$dir" ]; then
+      first=${first:-this program}
+    elif [ -z "$npm" ] && [ -L "$d/nasc-rooms" ] && [ -f "${d%/*}/lib/node_modules/nasc-rooms/package.json" ]; then
+      npm=$d
+      first=${first:-the npm copy}
+    fi
+  done
+  if [ -n "$npm" ]; then
+    case ":$PATH:" in *":$dir:"*) ;; *) first="the npm copy until you add the line above" ;; esac
+    echo "NASC Rooms is installed twice: this program in $dir, and an npm copy in $npm. In a new terminal, nasc-rooms runs $first."
+    echo "To remove the npm copy: npm uninstall -g nasc-rooms --prefix \"${npm%/*}\""
+  fi
+)
 
 main "$@"

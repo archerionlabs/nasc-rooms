@@ -94,7 +94,7 @@ NASC Rooms and the hosted server are free; the cost is on your own AI plan:
 | `nasc-rooms join [CODE]` | Join a room (`--tool claude\|codex\|opencode\|copilot\|devin`, `--app`, `--guest`, `--ignore-page`, `--name NAME`, `--server URL`, `-- <tool-args>`) |
 | `nasc-rooms open` | Open the local `127.0.0.1` browser launcher |
 | `nasc-rooms invite` | Print or draft (`--email`) an invite with the code and join steps (no admin key) |
-| `nasc-rooms check` | Show detected AI tools, versions, wake support, and PowerShell/Node checks |
+| `nasc-rooms check` | Show detected AI tools, versions, wake support, PowerShell/Node checks, and whether NASC Rooms is installed twice |
 | `nasc-rooms serve` | Run your own local or team room server (`--host`, `--port`) |
 | `nasc-rooms undo` | Remove temporary hooks left behind after a crash (`--dir`, `--all`) |
 

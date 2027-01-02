@@ -5,17 +5,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { pageAt, until } from './helpers.js';
+import { npmCopy, pageAt, sleep, until } from './helpers.js';
 
 const WINDOWS = process.platform === 'win32';
 const SHELLS = WINDOWS ? ['powershell.exe', ...(spawnSync('pwsh.exe', ['-NoProfile', '-Command', 'exit']).status === 0 ? ['pwsh.exe'] : [])] : ['sh'];
 const PROGRAM = Buffer.from('a stand-in for the program\n');
+// What an AI tool's own shell sets, so the suite also runs from inside one.
+const MARKS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_CI', 'CODEX_TOOL_CALL_ID', 'OPENCODE', 'OPENCODE_PID', 'COPILOT_CLI', 'COPILOT_AGENT_SESSION_ID', 'AI_AGENT', 'AGENT'];
 const NAMES = ['windows-x64.exe', 'macos-arm64', 'macos-x64', 'linux-x64', 'linux-arm64'].map((n) => `nasc-rooms-${n}`);
 // install.ps1 installs only a program Windows finds validly signed, by Archerion LLC or in test mode by the signer
 // NASC_ROOMS_TEST_SIGNER names. The stand-in for a signed program is a copy of Windows' own whoami.exe, whose catalog
@@ -26,12 +29,12 @@ const SIGNER = WINDOWS ? spawnSync('powershell.exe', ['-NoProfile', '-NonInterac
 
 // A release whose SHA256SUMS.txt matches its programs ('good'), does not ('changed'), or that has no programs
 // ('missing'), or whose programs match but are not signed ('unsigned'). It serves the installers too, from public/.
-async function withRelease(release, run) {
+async function withRelease(release, run, edit = (script) => script) {
   const program = release === 'unsigned' ? PROGRAM : SIGNED;
   const hash = createHash('sha256').update(release === 'changed' ? 'another program' : program).digest('hex');
   const files = { 'SHA256SUMS.txt': NAMES.map((n) => `${hash}  ${n}\n`).join('') };
   if (release !== 'missing') for (const n of NAMES) files[n] = program;
-  for (const n of ['install.ps1', 'install.sh']) files[n] = readFileSync(new URL(`../public/${n}`, import.meta.url));
+  for (const n of ['install.ps1', 'install.sh']) files[n] = edit(readFileSync(new URL(`../public/${n}`, import.meta.url), 'utf8'));
   const server = createServer((req, res) => {
     const body = files[req.url.slice(1)];
     res.writeHead(body ? 200 : 404, { 'Content-Type': 'text/plain; charset=utf-8' }).end(body);
@@ -57,7 +60,94 @@ const install = (shell, base, dir, more = {}) =>
     execFile(shell, args, { env }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, out: stdout + stderr }));
   });
 
+// A program that runs from `file` until it is stopped, as a copy of NASC Rooms with no window does: node's own, doing
+// nothing. And what ends such programs, each of them started here.
+const idle = async (file) => {
+  if (!existsSync(file)) copyFileSync(process.execPath, file);
+  const child = spawn(file, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+  await once(child, 'spawn');
+  return child;
+};
+const runs = (child) => child.exitCode === null && child.signalCode === null;
+const end = (...children) => Promise.all(children.filter(runs).map((c) => (c.kill(), once(c, 'exit'))));
+
+test('a window that waits for Enter before it closes ends with that Enter, and leaves no program running', { skip: !WINDOWS, timeout: 60_000 }, async () => {
+  const env = { ...process.env, NASC_ROOMS_HOME: mkdtempSync(join(tmpdir(), 'nasc-rooms-home-')), NASC_ROOMS_TABS: 'off' };
+  for (const k of MARKS) delete env[k];
+  // A real console with no window: conhost.exe's headless mode, which ends with the program in it.
+  const words = [process.execPath, fileURLToPath(new URL('../src/cli.js', import.meta.url)), 'open', 'nasc-rooms://not-a-room'];
+  const child = spawn(join(process.env.SystemRoot, 'System32', 'conhost.exe'), ['--headless', '--width', '200', '--height', '40', ...words], { env, windowsHide: true });
+  let out = '';
+  child.stdout.on('data', (d) => (out += d));
+  try {
+    await until(() => out.includes('Press Enter to close this window'), 20_000, () => out);
+    await sleep(500); // as a person does, once it waits
+    child.stdin.write('\r');
+    await until(() => !runs(child), 20_000, () => `still running after Enter. ${out}`);
+  } finally {
+    await end(child);
+  }
+});
+
 for (const shell of SHELLS) {
+  test(`the installer, run by ${shell}, updates while the program runs: it stops nothing, and the old program goes once nothing runs from it`, { skip: !WINDOWS }, async () => {
+    await withRelease('good', async (base, dir) => {
+      const exe = join(dir, 'nasc-rooms.exe');
+      const copies = [await idle(exe), await idle(exe)];
+      const old = () => readdirSync(dir).filter((f) => f !== 'nasc-rooms.exe');
+      const SAYS = 'NASC Rooms was running, and nothing was stopped: the copies already running keep the old version until they close.';
+      try {
+        for (let run = 0; run < 2; run++) { // the second replaces a program nothing runs from, whose old file goes at once
+          const { code, out } = await install(shell, base, dir);
+          assert.equal(code, 0, out);
+          assert.ok(out.includes(`Updated NASC Rooms at ${exe}`) && out.includes(SAYS), out);
+          assert.deepEqual([copies.map(runs), readFileSync(exe).equals(SIGNED), old().length], [[true, true], true, 1]);
+          assert.match(old()[0], /^nasc-rooms\.exe\.\d{17}\.old$/);
+          assert.equal(statSync(join(dir, old()[0])).size, statSync(process.execPath).size);
+        }
+      } finally {
+        await end(...copies);
+      }
+      const { code, out } = await install(shell, base, dir);
+      assert.deepEqual([code, out.includes(SAYS), old()], [0, false, []], out);
+    });
+  });
+
+  test(`the installer, run by ${shell}, leaves the program as it was, and says why, when its file is held or the new one cannot go in`, { skip: !WINDOWS }, async () => {
+    const before = Buffer.from('the program that was there');
+    const fails = async (base, dir, why) => {
+      const { code, out } = await install(shell, base, dir);
+      assert.notEqual(code, 0, out);
+      assert.match(out.replace(/\s+/g, ' '), why);
+      assert.deepEqual([readdirSync(dir), readFileSync(join(dir, 'nasc-rooms.exe')).equals(before)], [['nasc-rooms.exe'], true], out);
+    };
+    const WHY = /Could not put the new NASC Rooms at \S+nasc-rooms\.exe, so nothing was changed: .+ Restart this computer, then run this installer again\./;
+    await withRelease('good', async (base, dir) => {
+      const exe = join(dir, 'nasc-rooms.exe');
+      writeFileSync(exe, before);
+      const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$f = [IO.File]::Open('${exe}', 'Open', 'Read', 'Read'); 'held'; Start-Sleep 60`], { env: { ...process.env, PSModulePath: undefined }, windowsHide: true });
+      try {
+        await once(holder.stdout, 'data');
+        await fails(base, dir, WHY);
+      } finally {
+        await end(holder);
+      }
+    });
+    // The new program gone by the time it is to go in, as when a virus scanner takes it.
+    const GO = 'try { Move-Item -LiteralPath $part -Destination $exe }';
+    await withRelease('good', async (base, dir) => {
+      writeFileSync(join(dir, 'nasc-rooms.exe'), before);
+      await fails(base, dir, WHY);
+    }, (script) => script.replace(GO, `Remove-Item -LiteralPath $part; ${GO}`));
+    // The same before a first install, which has no program to keep.
+    await withRelease('good', async (base, dir) => {
+      const { code, out } = await install(shell, base, dir);
+      assert.notEqual(code, 0, out);
+      assert.match(out.replace(/\s+/g, ' '), WHY);
+      assert.deepEqual(readdirSync(dir), [], out);
+    }, (script) => script.replace('$done = if', 'Remove-Item -LiteralPath $part; $done = if'));
+  });
+
   test(`the installer, run by ${shell}, installs the release program it checked, says so, and updates it in place`, async () => {
     await withRelease('good', async (base, dir) => {
       const first = await install(shell, base, dir);
@@ -129,6 +219,32 @@ for (const shell of SHELLS) {
     });
   });
 
+  test(`the installer, run by ${shell}, says last when an npm copy is installed too, which of the two a new terminal runs, and how to remove npm's; with one copy, or one folder twice on the PATH, it says nothing of it`, async () => {
+    await withRelease('good', async (base, dir) => {
+      const npm = npmCopy();
+      // The PATH a new terminal gets. On Windows that is the stored one, so this session's own holds the npm copy's throughout.
+      const last = async (...dirs) => {
+        const path = [...dirs, ...(WINDOWS ? [] : [process.env.PATH])].join(delimiter);
+        const more = WINDOWS ? { NASC_ROOMS_TEST_PATH: path, [Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH')]: npm.bin + delimiter + process.env.PATH } : { PATH: path };
+        const { code, out } = await install(shell, base, dir, more);
+        assert.equal(code, 0, out);
+        return out.replaceAll('\r', '').slice(out.replaceAll('\r', '').search(/^ {2}.*undo --all.*$/m)).split('\n').slice(1).filter(Boolean); // what follows the uninstall line
+      };
+      const both = (which) => [
+        `NASC Rooms is installed twice: this program in ${dir}, and an npm copy in ${npm.bin}. In a new terminal, nasc-rooms runs ${which}.`,
+        `To remove the npm copy: ${WINDOWS ? 'npm.cmd' : 'npm'} uninstall -g nasc-rooms --prefix "${npm.prefix}"`,
+      ];
+      const slash = WINDOWS ? '\\' : '/';
+      assert.deepEqual(await last(npm.bin, dir), both('the npm copy'));
+      assert.deepEqual(await last(dir + slash, npm.bin + slash, npm.bin), both('this program'));
+      assert.deepEqual(await last(npm.bin), both(WINDOWS ? 'the npm copy' : 'the npm copy until you add the line above')); // on Windows the installer adds its own folder last
+      assert.deepEqual(await last(dir, dir + slash), []);
+      rmSync(join(npm.prefix, ...(WINDOWS ? [] : ['lib']), 'node_modules'), { recursive: true }); // npm's command with no package
+      assert.deepEqual(await last(npm.bin, dir), []);
+      assert.ok(!existsSync(npm.ran)); // nothing started it
+      rmSync(npm.prefix, { recursive: true });
+    });
+  });
 }
 
 // The program installs itself by the same script, from the copy it carries, with its own file in place of the download.
@@ -152,7 +268,7 @@ test('nasc-rooms install, and the program opened by a double-click, install it f
     ...process.env, PSModulePath: undefined, NASC_ROOMS_TABS: 'off', NASC_ROOMS_HOME: mkdtempSync(join(tmpdir(), 'nasc-rooms-home-')), NASC_ROOMS_SERVER: 'http://nasc-rooms.invalid',
     NASC_ROOMS_TEST_FROM: from, NASC_ROOMS_TEST_DIR: dir, NASC_ROOMS_TEST_SCHEME: scheme, NASC_ROOMS_TEST_PAGE: page, NASC_ROOMS_TEST_GRACE: '60000',
   };
-  for (const k of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_CI', 'CODEX_TOOL_CALL_ID', 'OPENCODE', 'OPENCODE_PID', 'COPILOT_CLI', 'COPILOT_AGENT_SESSION_ID', 'AI_AGENT', 'AGENT']) delete env[k];
+  for (const k of MARKS) delete env[k];
   const run = (words, title, more = {}) =>
     new Promise((done) => {
       const child = spawn(process.execPath, ['--input-type=module', '-e', asRun(title), 'nasc-rooms', ...words], { env: { ...env, ...more } });
@@ -202,7 +318,7 @@ test('nasc-rooms install, and the program opened by a double-click, install it f
     assert.ok(body.installed.includes(`Updated NASC Rooms at ${exe}, from ${from}.`) && body.installed.some((l) => l.startsWith(`Registered ${scheme}://`)), JSON.stringify(body.installed));
     assert.equal((await api('/api/cancel', {})).status, 200);
     await until(() => !existsSync(join(env.NASC_ROOMS_HOME, 'launch', 'open.json')));
-    // The installed copy opened again repairs and keeps itself, since a running program cannot be replaced.
+    // The installed copy opened again repairs and keeps itself: it is the program that is running.
     reg('delete', `${key}\\shell\\open\\command`, '/f');
     const kept = await run(['install'], 'terminal', { NASC_ROOMS_TEST_FROM: exe });
     assert.equal(kept.status, 0, kept.out);

@@ -450,7 +450,7 @@ function hold(closing, roomGone, before, { background = false, pollMs = 15_000 }
       putAllBack(); // the files first, since Windows ends the process about ten seconds after its window closes
       Promise.resolve().then(closing).catch(() => {}).finally(done);
     };
-    const watch = setInterval(async () => (await roomGone()) && end('NASC Rooms: the room has ended.'), pollMs);
+    const watch = setInterval(async () => (await roomGone()) && end('NASC Rooms: this chat is out of its room. The room ended, the chat left, or the room server stopped answering.'), pollMs);
     stopTool = end;
     process.removeAllListeners('SIGINT');
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, end);

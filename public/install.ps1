@@ -3,15 +3,17 @@
 # It downloads the program for this computer and SHA256SUMS.txt from the latest GitHub release, stops unless
 # the two match and the program is signed by Archerion LLC, installs to %LOCALAPPDATA%\Programs\NASC Rooms, adds
 # that folder to this account's PATH when it is missing, registers nasc-rooms:// links for this account, and adds a
-# Start Menu shortcut for it. No admin rights, and no PowerShell setting is changed. Run it again to update.
+# Start Menu shortcut for it. No admin rights, and no PowerShell setting is changed. Run it again to update, also while
+# the program runs.
 # The program runs this same script, from the copy it carries, when it installs itself (opened by a double-click, or
 # nasc-rooms install): NASC_ROOMS_FROM then names the program file to install, and nothing is downloaded.
 # A link and the shortcut start the program through Windows' own conhost.exe in its headless mode, so no console
 # window opens: the page the program shows in the browser is all a person sees.
-# NASC_ROOMS_TEST_BASE, NASC_ROOMS_TEST_SIGNER, NASC_ROOMS_TEST_DIR and NASC_ROOMS_TEST_SCHEME are for tests only: another
-# download address; with it, the signer to expect in place of Archerion LLC; a folder to install to, in which case the
-# PATH, the link command and the shortcut are only shown; and, with that folder, a scheme name starting nasc-rooms-test,
-# which is then registered for real in place of nasc-rooms, with the shortcut made in that folder.
+# NASC_ROOMS_TEST_BASE, NASC_ROOMS_TEST_SIGNER, NASC_ROOMS_TEST_DIR, NASC_ROOMS_TEST_SCHEME and NASC_ROOMS_TEST_PATH are
+# for tests only: another download address; with it, the signer to expect in place of Archerion LLC; a folder to install
+# to, in which case the PATH, the link command and the shortcut are only shown; and, with that folder, a scheme name
+# starting nasc-rooms-test, which is then registered for real in place of nasc-rooms, with the shortcut made in that
+# folder, and a PATH to look for an npm copy on in place of the stored one.
 # All of it runs in one script block, so its settings stay out of the session that ran it, and a download cut
 # short runs nothing.
 & {
@@ -37,9 +39,9 @@ $arch = @{ AMD64 = 'x64'; ARM64 = 'x64' }[$machine]
   # GitHub needs TLS 1.2, which Windows PowerShell 5.1 on older Windows leaves off. Put back as it was after.
   $tls = [Net.ServicePointManager]::SecurityProtocol
   try {
+    $kept = $from -and [IO.Path]::GetFullPath($from) -eq [IO.Path]::GetFullPath($exe) # the installed copy, opened again
     if ($from) {
-      # The copy that is running stays as it is: Windows does not let a running program be replaced.
-      if ([IO.Path]::GetFullPath($from) -ne [IO.Path]::GetFullPath($exe)) { Copy-Item -LiteralPath $from -Destination $part }
+      if (-not $kept) { Copy-Item -LiteralPath $from -Destination $part }
     } else {
       Write-Host "Downloading NASC Rooms for Windows on $arch from $base"
       [Net.ServicePointManager]::SecurityProtocol = $tls -bor [Net.SecurityProtocolType]::Tls12
@@ -59,11 +61,23 @@ $arch = @{ AMD64 = 'x64'; ARM64 = 'x64' }[$machine]
         throw "The download is not signed by Archerion LLC, so nothing was installed. Try again later, and if it happens again, tell us: https://github.com/archerionlabs/nasc-rooms/issues"
       }
     }
-    $done = if (-not (Test-Path -LiteralPath $part)) { 'Kept' } elseif (Test-Path -LiteralPath $exe) { 'Updated' } else { 'Installed' }
+    $done = if ($kept) { 'Kept' } elseif (Test-Path -LiteralPath $exe) { 'Updated' } else { 'Installed' }
     if ($done -ne 'Kept') {
-      try { Move-Item -Force -LiteralPath $part -Destination $exe }
-      catch { throw "Could not replace $exe, most likely because NASC Rooms is running. Press Stop on its page in your browser and close its windows, with the chats and the server it started, then run this again. ($($_.Exception.Message.Trim()))" }
+      # Windows lets a running program be moved, not replaced. So the one in place goes aside first, what runs from it runs
+      # on until it is closed, and it comes back should the new one not go in.
+      $old = "$exe.$(Get-Date -Format yyyyMMddHHmmssfff).old"
+      try {
+        if ($done -eq 'Updated') { Move-Item -LiteralPath $exe -Destination $old }
+        try { Move-Item -LiteralPath $part -Destination $exe }
+        catch {
+          $why = $_
+          if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination $exe }
+          throw $why
+        }
+      } catch { throw "Could not put the new NASC Rooms at $exe, $(if (Test-Path -LiteralPath $old) { "and the one it was to replace is at $old" } else { 'so nothing was changed' }): $($_.Exception.Message.Trim()) Restart this computer, then run this installer again." }
     }
+    # Those moved aside go once nothing runs from them any more, now or at a later run.
+    $running = @(Get-ChildItem -Force -LiteralPath $dir -Filter 'nasc-rooms.exe.*.old' | Where-Object { try { Remove-Item -Force -LiteralPath $_.FullName; $false } catch { $true } })
   } finally {
     [Net.ServicePointManager]::SecurityProtocol = $tls
     Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $part, $sums
@@ -77,6 +91,7 @@ $arch = @{ AMD64 = 'x64'; ARM64 = 'x64' }[$machine]
   } else {
     Write-Host "$done NASC Rooms at $exe, checked against the release's SHA256SUMS.txt."
   }
+  if ($done -eq 'Updated' -and $running) { Write-Host 'NASC Rooms was running, and nothing was stopped: the copies already running keep the old version until they close.' }
 
   # Started with no console window: conhost.exe, Windows' own console host, runs it headless. open --hidden then shows
   # only its page, and anything it has to say goes on the page or in a message box.
@@ -141,6 +156,17 @@ $arch = @{ AMD64 = 'x64'; ARM64 = 'x64' }[$machine]
   Write-Host 'Open a new terminal and type nasc-rooms to start.'
   $quoted = $dir -replace "'", "''"
   $unlink = if ($shortcut) { "; Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath '$($shortcut -replace "'", "''")'" } else { '' }
-  Write-Host 'To update, run this installer again. To uninstall, close NASC Rooms and run the line below. It runs undo --all first, which takes out the hooks and files its joins left, since hooks left without the program refuse every tool call in their folder.'
+  Write-Host 'To update, run this installer again. To uninstall, close NASC Rooms and the AI chats it opened, then run the line below. It runs undo --all first, which takes out the hooks and files its joins left, since hooks left without the program refuse every tool call in their folder.'
   Write-Host "  & '$quoted\nasc-rooms.exe' undo --all; if (`$?) { Remove-Item -Recurse -LiteralPath '$quoted'; `$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', `$true); `$k.SetValue('Path', ((`$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames') -split ';') -ne '$quoted') -join ';', 'ExpandString'); [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree('Software\Classes\$links', `$false)$unlink }"
+
+  # An npm copy as well? Typing nasc-rooms runs the one whose folder comes first on the PATH a new terminal gets: the
+  # computer's, then this account's, both as stored, since this session's can differ.
+  $stored = if ($env:NASC_ROOMS_TEST_DIR -and $env:NASC_ROOMS_TEST_PATH) { "$env:NASC_ROOMS_TEST_PATH;$dir" } else { "$([Environment]::GetEnvironmentVariable('Path', 'Machine'));$($parts -join ';')" }
+  $folders = @($stored -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).Trim(' "').TrimEnd('\') } | Where-Object { $_ })
+  $npm = $folders | Where-Object { [IO.File]::Exists("$_\nasc-rooms.cmd") -and [IO.File]::Exists("$_\node_modules\nasc-rooms\package.json") } | Select-Object -First 1
+  if ($npm) {
+    $first = if (($folders | Where-Object { $_ -in $npm, $dir } | Select-Object -First 1) -eq $npm) { 'the npm copy' } else { 'this program' }
+    Write-Host "NASC Rooms is installed twice: this program in $dir, and an npm copy in $npm. In a new terminal, nasc-rooms runs $first."
+    Write-Host "To remove the npm copy: npm.cmd uninstall -g nasc-rooms --prefix `"$npm`""
+  }
 }

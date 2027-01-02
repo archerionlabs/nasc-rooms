@@ -2,7 +2,7 @@
 // NASC_ROOMS_HOME with the chat states and join records the hooks keep there. Loading this file changes nothing: the hook reads NASC_ROOMS_HOME as
 // it loads, so `hookHome` sets it first and only then loads the hook.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -58,4 +58,21 @@ export async function hookHome() {
     return file;
   };
   return { HOME, hook, stateOf, setState, ring, endTurn, leaveRecord };
+}
+
+// A copy of nasc-rooms as npm i -g leaves one, in a folder of its own, whose command leaves the file `ran` behind when
+// anything starts it. `bin` is what npm puts on the PATH, and `prefix` what npm is told to remove it by.
+export function npmCopy() {
+  const prefix = realpathSync.native(mkdtempSync(join(tmpdir(), 'nasc-npm-')));
+  const windows = process.platform === 'win32';
+  const [bin, modules] = windows ? [prefix, join(prefix, 'node_modules')] : [join(prefix, 'bin'), join(prefix, 'lib', 'node_modules')];
+  const [ran, main] = [join(prefix, 'ran'), join(modules, 'nasc-rooms', 'src', 'bin.js')];
+  for (const d of [bin, dirname(main)]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(modules, 'nasc-rooms', 'package.json'), '{"name":"nasc-rooms","version":"0.1.0"}');
+  writeFileSync(main, `#!/bin/sh\necho ran > '${ran}'\n`, { mode: 0o755 });
+  if (windows) {
+    writeFileSync(join(bin, 'nasc-rooms.cmd'), `@echo ran> "${ran}"\r\n`);
+    writeFileSync(join(bin, 'nasc-rooms.ps1'), `'ran' > '${ran}'\n`);
+  } else symlinkSync('../lib/node_modules/nasc-rooms/src/bin.js', join(bin, 'nasc-rooms'));
+  return { bin, prefix, ran };
 }

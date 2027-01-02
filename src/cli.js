@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { POWERSHELL, recordFile, SWEEP_MS } from '../hook/hook.mjs';
 import { invitation, LOOPBACK, OFFICIAL } from './rooms.js';
 import { singleProgram } from './runtime.js';
@@ -193,6 +194,33 @@ async function install(clicked) {
   console.log('NASC Rooms: its page opens in your browser now, and this window closes.');
 }
 
+// For check: the lines that say so when the program and an npm copy are both installed, none otherwise. Typing nasc-rooms
+// runs the one whose folder comes first on the PATH: on Windows the computer's, then this account's, as stored for new
+// terminals, since this one's can differ. Added last, as they may be on no PATH: this program's own folder, and install.sh's.
+// In the suite NASC_ROOMS_TEST_PATH stands in for all of it. The program carries Node, and npm's command is a small file.
+function twoCopies(quiet) {
+  const windows = process.platform === 'win32';
+  const stored = () => spawnSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', "[Console]::OutputEncoding = [Text.Encoding]::UTF8; 'Machine', 'User' | ForEach-Object { [Environment]::GetEnvironmentVariable('Path', $_) }"], quiet).stdout?.trim().replace(/\r?\n/g, ';');
+  const path = (!singleProgram && process.env.NASC_ROOMS_TEST_PATH) ||
+    [(windows && stored()) || process.env.PATH, singleProgram ? dirname(process.execPath) : '', windows ? '' : join(homedir(), '.local', 'bin')].join(delimiter);
+  const dirs = path.split(delimiter).map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter(isAbsolute).map((d) => resolve(d));
+  const size = (...f) => {
+    try {
+      return statSync(join(...f)).size;
+    } catch {
+      return 0;
+    }
+  };
+  const small = (n) => n > 0 && n < 1e6;
+  const program = dirs.find((d) => size(d, windows ? 'nasc-rooms.exe' : 'nasc-rooms') >= 1e6);
+  const npm = dirs.find((d) => small(size(d, windows ? 'nasc-rooms.cmd' : 'nasc-rooms')) && size(d, windows ? '.' : '../lib', 'node_modules', 'nasc-rooms', 'package.json'));
+  if (!program || !npm) return [];
+  return [
+    `NASC Rooms is installed twice: the program in ${program}, and an npm copy in ${npm}. In a new terminal, nasc-rooms runs ${dirs.indexOf(npm) < dirs.indexOf(program) ? 'the npm copy' : 'the program'}.`,
+    `To remove the npm copy: ${windows ? 'npm.cmd' : 'npm'} uninstall -g nasc-rooms --prefix "${windows ? npm : dirname(npm)}"`,
+  ];
+}
+
 // nasc-rooms check: which of the tools are on this computer, each one's version next to the one the
 // release was run with, and what it does in a room. It asks each tool for its version and nothing
 // else: no chat starts, no room is joined and nothing is written, so an AI may run it too.
@@ -217,7 +245,7 @@ function check() {
     const prefix = asked?.status === 0 && asked.stdout.trim();
     lines.push(prefix ? `npm i -g puts packages under ${slash(prefix)}, and their commands in ${slash(process.platform === 'win32' ? prefix : join(prefix, 'bin'))}.` : 'npm: not found, or it did not say where it puts global packages.');
   }
-  lines.push('NASC Rooms itself needs no admin rights.');
+  lines.push('NASC Rooms itself needs no admin rights.', ...twoCopies(quiet));
   if (!singleProgram && process.platform === 'win32') {
     const policy = process.env.NASC_ROOMS_POLICY ?? spawnSync(
       POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', 'Get-ExecutionPolicy'],

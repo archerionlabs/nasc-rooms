@@ -4,13 +4,13 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir as systemTmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer, request } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { createApp } from '../src/server.js';
 import { VERSION } from '../src/version.js';
-import { pageAt, sleep, until } from './helpers.js';
+import { npmCopy, pageAt, sleep, until } from './helpers.js';
 
 // On a Mac the temp folder is reached through a link (/var is /private/var), and a command started in
 // a folder there sees the real spelling. The folders here are made under the real one, so both agree.
@@ -107,9 +107,10 @@ const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path')
 const ROOM_RULES = ['room_read', 'room_say', 'room_pause', 'room_leave', 'room_voice'].map((t) => `mcp__nascrooms__${t}`);
 
 // Runs the command with the stand-ins first on the path. `ended` resolves with its exit code and
-// output. An env value of null removes it. NASC_ROOMS_POLICY stands in for Windows PowerShell's answer in check.
+// output. An env value of null removes it. NASC_ROOMS_POLICY stands in for Windows PowerShell's answer in check,
+// and NASC_ROOMS_TEST_PATH for the PATH of a new terminal.
 const command = (args, { home, dir, env = {} }) => {
-  const e = { ...terminal, NASC_ROOMS_SERVER: NOWHERE, NASC_ROOMS_TABS: 'off', NASC_ROOMS_POLICY: 'RemoteSigned', NASC_ROOMS_HOME: home, [pathKey]: bin + delimiter + process.env[pathKey], ...env };
+  const e = { ...terminal, NASC_ROOMS_SERVER: NOWHERE, NASC_ROOMS_TABS: 'off', NASC_ROOMS_POLICY: 'RemoteSigned', NASC_ROOMS_TEST_PATH: bin, NASC_ROOMS_HOME: home, [pathKey]: bin + delimiter + process.env[pathKey], ...env };
   for (const k of Object.keys(e)) if (e[k] === null) delete e[k];
   const child = spawn(process.execPath, [cli, ...args], { cwd: dir, env: e });
   let out = '';
@@ -310,6 +311,24 @@ test('nasc-rooms check also says where npm puts global packages, that NASC Rooms
   mkdirSync(ps7);
   writeFileSync(join(ps7, 'Microsoft.PowerShell.Security.psd1'), "@{ ModuleVersion = '7.0.0.0'; CmdletsToExport = 'Get-ExecutionPolicy'; TypesToProcess = 'missing.types.ps1xml' }\n");
   assert.equal(await real({ PSModulePath: dirname(ps7) + delimiter + process.env.PSModulePath }), own);
+});
+
+test('nasc-rooms check says when the program and an npm copy are both installed, which a new terminal runs and how to remove the npm one, starting neither; with one of them, or one folder twice on the PATH, nothing', async () => {
+  const windows = process.platform === 'win32';
+  const [home, dir] = ['nasc-rooms-home-', 'nasc-rooms-dir-'].map((n) => mkdtempSync(join(tmpdir(), n)));
+  const npm = npmCopy();
+  const program = realpathSync.native(mkdtempSync(join(tmpdir(), 'nasc-program-')));
+  writeFileSync(join(program, windows ? 'nasc-rooms.exe' : 'nasc-rooms'), Buffer.alloc(2e6)); // it carries Node, so it is large
+  const check = async (env) => (await command(['check'], { home, dir, env }).ended).out;
+  const on = (...dirs) => check({ NASC_ROOMS_TEST_PATH: dirs.join(delimiter) });
+  const both = (which) => `\n  NASC Rooms is installed twice: the program in ${program}, and an npm copy in ${npm.bin}. In a new terminal, nasc-rooms runs ${which}.\n  To remove the npm copy: ${windows ? 'npm.cmd' : 'npm'} uninstall -g nasc-rooms --prefix "${npm.prefix}"\n`;
+  for (const [out, which] of [[await on(npm.bin, program), 'the npm copy'], [await on(program + sep, npm.bin + sep, npm.bin), 'the program']]) assert.ok(out.includes(both(which)), out);
+  for (const out of [await on(npm.bin, npm.bin + sep), await on(program, program), await on(bin)]) assert.doesNotMatch(out, /installed twice|To remove/);
+  // With no stand-in: on Windows the stored PATH, which has neither, and not this run's, which has both. Elsewhere this run's.
+  const own = await check({ NASC_ROOMS_TEST_PATH: null, HOME: home, [pathKey]: [npm.bin, program, bin, process.env[pathKey]].join(delimiter) });
+  assert.match(own, /\n {2}NASC Rooms itself needs no admin rights\.\n/);
+  assert.equal(own.includes(npm.bin), !windows, own);
+  assert.ok(!existsSync(npm.ran));
 });
 
 test('on a Node older than 22 the installed command says so in one line and stops, before it loads the rest', () => {

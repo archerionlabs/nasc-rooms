@@ -37,7 +37,7 @@ const linkOf = (link) => {
 // The scheme and open in any case, one slash at most, and nothing else.
 const BARE = /^nasc-rooms:\/\/open\/?$/i;
 
-// Waits for Enter so the window Windows opened stays until its person has read why it ended.
+// Waits for Enter so the window Windows opened stays until its person has read why it ended, then ends this program.
 export async function enter() {
   let input = process.stdin;
   if (input.destroyed) {
@@ -52,7 +52,7 @@ export async function enter() {
   input.once('error', () => rl.close());
   await Promise.race([rl.question('Press Enter to close this window: '), once(rl, 'close')]).catch(() => {});
   rl.close();
-  input.destroy(); // a stream made here keeps reading, and node running, after the readline lets go
+  process.exit(); // on Windows node mostly goes on reading the keyboard after that Enter, whatever is closed here, and never ends
 }
 
 // The page's answer, which page.js leaves in launch/plan-*.json for `open --plan FILE` in a terminal window of its own:
