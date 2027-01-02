@@ -43,6 +43,14 @@ export function unwrapPasted(s) {
   const inner = m[2].trim();
   return inner.includes('</pasted_content') ? trimmed : inner;
 }
+// A join's first prompt without the note Claude Desktop puts on a message a link filled in, inside the wrapper or ahead
+// of it. One note goes, and adopt() then takes only our exact message, so a chat that quotes that message does not join.
+const LINK_NOTE = /^(?:<system-reminder>[\s\S]*?<\/system-reminder>|A link filled in this message\. The user sent it[^\n]*)\s*/;
+function firstPrompt(raw) {
+  const inner = unwrapPasted(raw);
+  if (inner !== raw) return inner.replace(LINK_NOTE, '');
+  return raw.startsWith('<') ? unwrapPasted(raw.replace(LINK_NOTE, '')) : raw;
+}
 // The wake only says there is news. Codex shows it in the chat as if the person typed it, so it holds nothing
 // meant only for the AI: no key, and no room text, which reaches the AI only through room_read.
 export const WAKE = `${OURS} new messages in room`;
@@ -702,14 +710,16 @@ async function prompted(launch) {
   const input = await stdinJson();
   if (subagent(input)) return 0; // not typed by the person, so neither shared nor taken as a wake or a person at the keyboard
   const raw = String(input.prompt ?? '').trim();
-  const text = unwrapPasted(raw);
+  const first = firstPrompt(raw);
+  const mentionsWake = raw.includes(WAKE) || raw.includes(ENDED);
+  const ours = mentionsWake || first.startsWith(OURS);
+  const adopted = ours && adopt(launch, first);
+  const text = adopted ? first : unwrapPasted(raw); // in any other prompt such a note is the person's own text
   // A notice the tool writes itself, such as a background command finishing, also arrives as a
   // prompt in a wrapper tag (Copilot's is system_notification). It is not the person's typing, and
   // it does not hand the turn back. Check the raw prompt so user-pasted XML never poses as a tool notice.
-  const notice = NOTICE.test(raw);
-  const mentionsWake = raw.includes(WAKE) || raw.includes(ENDED);
-  const ours = mentionsWake || text.startsWith(OURS);
-  const adopted = ours && adopt(launch, text);
+  // The app's note on our first prompt can open with such a tag too, and that prompt is not one.
+  const notice = !adopted && NOTICE.test(raw);
   const saved = locked(input.session_id, () => {
     const state = adopted || load(input.session_id);
     if (!state || state.launch !== launch) return false;

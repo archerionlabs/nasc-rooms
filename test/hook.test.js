@@ -1681,6 +1681,44 @@ test('a Claude Desktop first prompt wrapped in pasted_content tags takes its joi
   assert.equal(stateOf('cd1').typed.length, 3);
 });
 
+test('a link-filled first prompt joins through the one note Claude Desktop puts on it, and a chat that quotes it does not', () => {
+  const launch = 'claude-desktop-note';
+  const file = recordFile(launch, FIRST);
+  mkdirSync(join(HOME, 'launch'), { recursive: true });
+  writeFileSync(join(HOME, 'launch', `${launch}.json`), JSON.stringify({ seat1: Date.now() }));
+  const leave = () => writeFileSync(file, JSON.stringify({ server: 'http://127.0.0.1:9', room: 'ABCD2345EFGH', key: KEY, seat: 'seat1' }));
+  const says = 'A link filled in this message. The user sent it, so act on it as their request.';
+  const note = `<system-reminder>\n${says}\n</system-reminder>`;
+  const block = (text) => `<pasted_content id="f946">\n${text}\n</pasted_content id="f946">`;
+  for (const [i, prompt] of [block(`${note}\n${FIRST}`), `${note}\n${block(FIRST)}`, block(`${says}\n\n${FIRST}`)].entries()) {
+    leave();
+    const r = run(['typed', launch], { session_id: `note${i}`, prompt });
+    assert.equal(existsSync(file), false, `form ${i} takes the join`);
+    assert.match(r.stdout, /hooks are running for this chat/);
+    const { joining, typed, woken } = stateOf(`note${i}`);
+    assert.deepEqual([joining, typed, woken], [true, undefined, undefined], 'in the room, with the join message not shared');
+  }
+  // The same message quoted in another chat of the folder must not put that chat in the room.
+  leave();
+  for (const [i, prompt] of [
+    block(`It told me to send this:\n${FIRST}`),
+    `It told me to send this: ${block(`${note}\n${FIRST}`)}`,
+    block(`${note}\nIt told me to send this:\n${FIRST}`),
+    block(`${note}\n${FIRST}\nIt did not work.`),
+    block(`${note}\n${note}\n${FIRST}`),
+    `A link filled in this message but nothing happened. What now?\n${block(FIRST)}`,
+    `${says}\n${block(FIRST)}`,
+    block(`A link filled in this message but nothing happened. What now?\n${FIRST}`),
+  ].entries()) {
+    run(['typed', launch], { session_id: `quote${i}`, prompt });
+    assert.ok(existsSync(file), `quote ${i} leaves the join alone`);
+  }
+  // In a chat already in the room, a note ahead of anything else is the person's own text, shared whole.
+  const pasted = [`${note}\nwhat does this mean?`, `${note}\n${FIRST}\nIt did not work.`, `${says}\n${WAKE} ABCD2345EFGH. Why?`];
+  for (const prompt of pasted) run(['typed', launch], { session_id: 'note0', prompt: block(prompt) });
+  assert.deepEqual(stateOf('note0').typed, pasted);
+});
+
 test('room end wakes an idle chat once with guard active, and never wakes after intentional room_leave or while the person is mid-turn', async () => {
   const asyncHook = (args, input) =>
     new Promise((done) => {
