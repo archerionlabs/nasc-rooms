@@ -119,18 +119,18 @@ main() {
 twice() (
   set -f
   IFS=:
-  npm='' first=''
+  npm='' first='' on=''
   for d in $PATH; do
     d=${d%/}
     if [ "$d" = "$dir" ]; then
-      first=${first:-this program}
+      first=${first:-this program} on=1
     elif [ -z "$npm" ] && [ -L "$d/nasc-rooms" ] && [ -f "${d%/*}/lib/node_modules/nasc-rooms/package.json" ]; then
       npm=$d
       first=${first:-the npm copy}
     fi
   done
   if [ -n "$npm" ]; then
-    case ":$PATH:" in *":$dir:"*) ;; *) first="the npm copy until you add the line above" ;; esac
+    [ -n "$on" ] || first="the npm copy until you add the line above"
     echo "NASC Rooms is installed twice: this program in $dir, and an npm copy in $npm. In a new terminal, nasc-rooms runs $first."
     echo "To remove the npm copy: npm uninstall -g nasc-rooms --prefix \"${npm%/*}\""
   fi

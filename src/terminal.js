@@ -79,7 +79,9 @@ export function launch(args, folder, ipc = false, { background = false } = {}) {
   });
 }
 // A child's exit code, and 1 when it could not start. 'exit', not 'close', which waits for the page's channel too.
-export const ended = (child) => new Promise((done) => child.on('exit', (c) => done(c ?? 1)).on('error', () => done(1)));
+// One that is over by now says so no more, so that is asked first.
+export const ended = (child) =>
+  new Promise((done) => (child.exitCode === null && child.signalCode === null ? child.on('exit', (c) => done(c ?? 1)).on('error', () => done(1)) : done(child.exitCode ?? 1)));
 
 // Starts an AI tool in this terminal and returns when the person closes it.
 // The tools are .cmd files on Windows. Those only start through the shell, which quotes nothing for
